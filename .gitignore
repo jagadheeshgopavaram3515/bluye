@@ -1,0 +1,33 @@
+# ---- Secrets (NEVER commit) ----
+backend/.env
+**/.env
+*.env.bak
+*.bluye-prephase1.bak
+backend/.env.*.bak
+
+# ---- Python ----
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+*.egg-info/
+.venv/
+venv/
+env/
+
+# ---- Runtime state (regenerated; may contain personal conversation data) ----
+data/
+*.log
+
+# ---- Large models (provide separately; not source) ----
+backend/models/*.onnx
+backend/models/*.bin
+backend/models/*.pt
+
+# ---- Editor / OS ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

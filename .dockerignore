@@ -1,0 +1,21 @@
+# Build context = repo root. Keep the image lean and secret-free.
+**/__pycache__/
+**/*.pyc
+**/.pytest_cache/
+
+# Secrets — never bake into the image
+backend/.env
+**/.env
+
+# Runtime state — provided by a mounted volume, not the image
+data/memory_store/*
+data/cache/*
+data/logs/*
+!data/**/.gitkeep
+
+# Dev-only
+.vscode/
+.git/
+docs/
+frontend/        # served separately (Chromium kiosk), not part of the backend image
+*.log

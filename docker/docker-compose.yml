@@ -1,0 +1,23 @@
+# Bluye — docker-compose. Run from repo root:  docker compose -f docker/docker-compose.yml up
+services:
+  bluye-backend:
+    build:
+      context: ..                       # repo root = D:\Bluye
+      dockerfile: docker/Dockerfile
+    image: bluye-backend
+    container_name: bluye-backend
+    restart: unless-stopped             # pairs with the in-app HealthMonitor
+    env_file:
+      - ../backend/.env                 # your real keys (NOT committed)
+    environment:
+      DATA_DIR: /app/data               # memory_store / cache / logs land here
+      DEMO_MODE: "true"                 # headless by default; see audio notes below
+    volumes:
+      - ../data:/app/data               # persist Bluye's brain + logs across restarts
+      - ../backend/models:/app/backend/models:ro
+    # --- Full voice stack on Linux hosts needs audio passthrough (uncomment): ---
+    # devices:
+    #   - "/dev/snd:/dev/snd"
+    # group_add: ["audio"]
+    ports:
+      - "8765:8765"                     # reserved for the future WebSocket bridge
