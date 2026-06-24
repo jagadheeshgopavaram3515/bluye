@@ -48,6 +48,13 @@ sentence-transformers>=2.2
 python-dotenv>=1.0.0
 psutil>=5.9
 
+# --- API surface (additive; voice/CLI does not use these) ---
+# FastAPI HTTP layer for the avatar frontend. pydantic is already pulled in by
+# google-genai. Run with:  python api_server.py
+fastapi>=0.110
+uvicorn[standard]>=0.29    # [standard] includes the websockets lib for /ws/chat
+python-multipart>=0.0.9    # lets /stt accept an uploaded audio file (Swagger testing)
+
 # --- Desktop Tools layer (Bluye V2) ---
 # Browser control is DOM-based via Playwright (no Selenium / PyAutoGUI).
 # After install run:  playwright install chromium

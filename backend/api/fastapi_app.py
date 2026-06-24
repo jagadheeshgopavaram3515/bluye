@@ -1,18 +1,206 @@
 """
-FastAPI app — PLACEHOLDER (Bluye Pi backend).
+FastAPI surface for Bluye v1.0 (ADDITIVE — the voice engine is frozen).
 
-Planned role (per the Bluye design doc):
-  * REST + WebSocket server on the Raspberry Pi.
-  * Bridges the Android app (voice relay, music, calls) and the display UI.
-  * Exposes /health (reuses assistant.core.health), /telemetry, /state.
+This HTTP layer sits IN FRONT of the same, unchanged brain:
+  * /chat       reuses GeminiClient.stream() — the exact single Gemini generation
+                the CLI/voice turn makes (text in -> reply/emotion/language/mode).
+  * /ws/chat    same brain, but STREAMS sentences as they are generated (desktop-
+                speed talking) and accepts mic audio (Bluye's own Telugu/Hindi STT).
+  * /tts        Bluye's real multilingual voice (edge-tts) for a given text.
+No prompt, memory, STT, TTS, realtime or pipeline code is touched, and NO extra
+Gemini call is added. emotion/language are derived locally; beast mode is
+server-side state (shared with /ws via api.runtime).
 
-Not implemented yet. The voice assistant runs via assistant.core.pipeline; this
-HTTP surface is additive and will sit IN FRONT of the same Bus.
+Run it WITHOUT disturbing the voice app:
+    python api_server.py                 # from backend/
+    # or: uvicorn api.fastapi_app:app --host 0.0.0.0 --port 8080
+
+The voice/CLI entrypoint (main.py) is completely independent and unchanged.
 """
 from __future__ import annotations
 
+import os
 
-def create_app():
-    """Return a configured FastAPI instance. TODO: implement in the Pi phase."""
-    raise NotImplementedError(
-        "FastAPI surface not implemented yet — placeholder for Bluye Pi backend.")
+from fastapi import FastAPI, File, Response, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+
+from api import bridge, runtime, trace
+from api.dashboard import dashboard
+from api.websocket import ws_chat
+
+_HERE = os.path.dirname(__file__)
+
+
+async def ws_dashboard(ws: WebSocket) -> None:
+    """Real-time dashboard state push. Sends the snapshot on connect, then every
+    change. The dashboard is a passive observer — it sends nothing back."""
+    await ws.accept()
+    client = getattr(ws, "client", None)
+    cid = f"{getattr(client, 'host', '?')}:{getattr(client, 'port', '?')}"
+    trace.frontend_connected(cid, getattr(client, "host", "?"))  # READ-ONLY
+    q = dashboard.subscribe()
+    try:
+        await ws.send_json(dashboard.snapshot())
+        while True:
+            snap = await q.get()
+            await ws.send_json(snap)
+    except (WebSocketDisconnect, Exception):
+        pass
+    finally:
+        dashboard.unsubscribe(q)
+        trace.frontend_disconnected(cid)  # READ-ONLY
+
+
+# ---- request / response models ----------------------------------------------
+class ChatRequest(BaseModel):
+    message: str = Field(..., min_length=1, description="User's text message.")
+
+
+class ChatResponse(BaseModel):
+    reply: str
+    emotion: str
+    language: str
+    mode: str
+
+
+class TTSRequest(BaseModel):
+    text: str = Field(..., min_length=1, description="Text to speak.")
+    turn_id: str | None = Field(default=None, description="Dashboard turn ownership token.")
+
+
+async def _synth_mp3(text: str) -> bytes:
+    """Bluye's own Edge-TTS voice for this text (script-auto voice). Returns MP3."""
+    import edge_tts  # type: ignore[import-not-found]  # in requirements; resolved at runtime
+    from assistant.tts.engine import detect_voice
+
+    voice = detect_voice(text)
+    communicate = edge_tts.Communicate(text, voice)
+    buf = bytearray()
+    async for chunk in communicate.stream():
+        if chunk.get("type") == "audio":
+            buf.extend(chunk["data"])
+    return bytes(buf)
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="Bluye API", version="1.0", description="Additive HTTP surface for Bluye v1.0.")
+
+    @app.on_event("startup")
+    async def _start_watchdog() -> None:
+        # Recover disconnected owners and playback that stopped heartbeating.
+        import asyncio
+        trace.boot_audit()              # READ-ONLY: BLUYE_TRACE startup audit
+        trace.init("FastAPI")
+        trace.init("Dashboard")
+        trace.init("WebSocket")
+        asyncio.create_task(dashboard.run_watchdog())
+
+    @app.on_event("shutdown")
+    async def _trace_summary() -> None:
+        trace.summary()                 # READ-ONLY: BLUYE_TRACE session summary
+
+    # Allow the avatar frontend (e.g. http://localhost:3000) to call the API.
+    app.add_middleware(
+        CORSMiddleware, allow_origins=["*"], allow_credentials=False,
+        allow_methods=["*"], allow_headers=["*"],
+    )
+
+    @app.get("/")
+    def index():
+        """Voice-in / voice-out test page (served same-origin, so no CORS issues)."""
+        return FileResponse(os.path.join(_HERE, "webtest.html"))
+
+    @app.get("/health")
+    def health():
+        return {"status": "ok", "mode": runtime.beast.mode}
+
+    @app.post("/chat")
+    def chat(req: ChatRequest):
+        message = req.message.strip()
+
+        # 1) Beast mode is deterministic state — handled BEFORE any Gemini call.
+        cmd = bridge.detect_beast_command(message)
+        if cmd == "activate":
+            runtime.beast.set(True)
+            return {"command": "beast_activation", "mode": "beast"}
+        if cmd == "deactivate":
+            runtime.beast.set(False)
+            return {"command": "beast_deactivation", "mode": "normal"}
+
+        # 2) Normal turn: the SAME single Gemini generation the CLI makes.
+        client = runtime.get_gemini_client()
+        reply = " ".join(chunk for chunk in client.stream(message)).strip()
+
+        # 3) Derive the avatar fields locally — NO extra Gemini call.
+        return ChatResponse(
+            reply=reply,
+            emotion=bridge.derive_emotion(message, reply),
+            language=bridge.detect_language(reply),
+            mode=runtime.beast.mode,
+        )
+
+    async def _tts_response(text: str, turn_id: str | None = None):
+        import time as _t
+        from assistant.tts.engine import detect_voice
+        t0 = _t.perf_counter()
+        trace.log("TTS START", turn_id,
+                  voice=detect_voice((text or "").strip()) if trace.enabled() else None)
+        try:
+            audio = await _synth_mp3((text or "").strip())
+        except Exception as e:
+            trace.failure("TTS", e, turn_id)
+            return Response(content=f"tts unavailable: {e}", status_code=503, media_type="text/plain")
+        dt = _t.perf_counter() - t0
+        trace.record_latency("tts", dt)
+        trace.log("TTS COMPLETE", turn_id, bytes=len(audio), duration=f"{dt:.2f}s")
+        return Response(content=audio, media_type="audio/mpeg")
+
+    @app.get("/tts")
+    async def tts_get(text: str = ""):
+        """Browser-friendly: GET /tts?text=hello -> MP3 (plays inline in the browser).
+        A bare GET /tts (no text) returns a usage hint instead of a 422 error."""
+        if not text.strip():
+            return {"usage": "GET /tts?text=your+words  ->  returns MP3 audio (Bluye speaking)."}
+        return await _tts_response(text)
+
+    @app.post("/tts")
+    async def tts(req: TTSRequest):
+        """Return MP3 audio of `text` in Bluye's voice (en/hi/te auto by script)."""
+        return await _tts_response(req.text, req.turn_id)
+
+    @app.post("/stt")
+    async def stt(file: UploadFile = File(...)):
+        """VOICE INPUT (testing helper): upload an audio file (wav/mp3/flac/ogg)
+        -> Bluye's own STT transcript. This is the speech-IN side; /tts is speech-OUT.
+        (In production the frontend streams mic audio to /ws/chat instead.)"""
+        raw = await file.read()
+        try:
+            import miniaudio  # type: ignore[import-not-found]  # in requirements; resolved at runtime
+            import numpy as np
+            dec = miniaudio.decode(
+                raw, output_format=miniaudio.SampleFormat.FLOAT32,
+                nchannels=1, sample_rate=16000,
+            )
+            audio = np.array(dec.samples, dtype="float32")
+        except Exception as e:
+            return {"transcript": "", "error": f"could not decode audio: {e}"}
+        text = (runtime.get_audio_stt().transcribe(audio) or "").strip()
+        return {"transcript": text, "language": bridge.detect_language(text)}
+
+    @app.get("/api/dashboard/state")
+    def dashboard_state():
+        """Current dashboard snapshot (reconnect recovery; WS is primary)."""
+        return dashboard.snapshot()
+
+    # Streaming voice/chat WebSocket (desktop-speed sentence streaming + audio STT).
+    app.add_api_websocket_route("/ws/chat", ws_chat)
+    # Passive real-time state feed for the avatar dashboard.
+    app.add_api_websocket_route("/ws/dashboard", ws_dashboard)
+
+    return app
+
+
+# Module-level app for `uvicorn api.fastapi_app:app`.
+app = create_app()

@@ -1,18 +1,158 @@
-"""
-Navigation — PLACEHOLDER.
+"""Deterministic mock navigation state machine for the Bluye dashboard.
 
-Planned role: turn-by-turn navigation with Bluye commentary. The Android app
-owns the Google Maps SDK; this module relays destinations/route state between the
-voice layer and the phone, and feeds spoken guidance into the TTS queue.
-
-Exposed to the LLM as tools (navigate_home / navigate_to) via assistant.tools.
-Not implemented yet.
+No maps, GPS, coordinates, network route service, Gemini call, or TTS engine is
+implemented here. The simulator only publishes fixed route snapshots and asks
+its caller to deliver four guidance lines through Bluye's existing voice path.
 """
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Awaitable, Callable
+from typing import Any
 
-class Navigator:
-    """TODO: start/stop navigation and stream guidance to TTS."""
+from api import trace
 
-    def navigate_to(self, destination: str) -> dict:
-        raise NotImplementedError("Navigation not implemented yet.")
+GuidanceCallback = Callable[[str], Awaitable[None]]
+
+IDLE_NAVIGATION = {
+    "status": "idle",
+    "destination": "",
+    "next_turn": "",
+    "distance": "",
+    "road": "",
+    "remaining": "",
+    "eta": "",
+    "progress": 0,
+    "current_segment": "",
+}
+
+_STAGES = (
+    (5, "Attapur", 10, "Head north", "1.2 km", "PV Narasimha Rao Expressway", "8.4 km", "14 min"),
+    (10, "Mehdipatnam", 35, "Continue straight", "2.1 km", "Mehdipatnam Main Road", "6.2 km", "10 min"),
+    (10, "Jubilee Hills", 70, "Turn left", "300 m", "Road No. 45", "2.7 km", "5 min"),
+    (10, "Mini Tirupati", 100, "Destination ahead", "100 m", "Mini Tirupati Road", "0.1 km", "1 min"),
+)
+
+
+class NavigationSimulator:
+    """Own one process-wide mock route and publish immutable state snapshots."""
+
+    def __init__(self, dashboard: Any, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> None:
+        self._dashboard = dashboard
+        self._sleep = sleep
+        self._task: asyncio.Task | None = None
+        self._guidance: GuidanceCallback | None = None
+
+    @property
+    def running(self) -> bool:
+        return self._task is not None and not self._task.done()
+
+    async def start(self, destination: str, guidance: GuidanceCallback) -> None:
+        await self._cancel_task()
+        destination = (destination or "Mini Tirupati").strip() or "Mini Tirupati"
+        self._guidance = guidance
+        self._publish(
+            True,
+            status="starting",
+            destination=destination,
+            next_turn="Head north",
+            distance="1.2 km",
+            road="Attapur",
+            remaining="9.6 km",
+            eta="16 min",
+            progress=0,
+            current_segment="",
+        )
+        trace.log("NAV START", destination=destination)
+        await self._guide(f"Starting navigation to {destination}.")
+        self._task = asyncio.create_task(self._run(destination), name="mock-navigation")
+
+    async def cancel(self, guidance: GuidanceCallback) -> None:
+        await self._cancel_task()
+        current = self._dashboard.snapshot().get("navigation", {})
+        self._dashboard.set(
+            nav_active=False,
+            navigation={**IDLE_NAVIGATION, **current, "status": "cancelled"},
+        )
+        trace.log("NAV CANCELLED")
+        await self._safe_guidance(guidance, "Navigation cancelled.")
+
+    async def wait(self) -> None:
+        """Wait for the active simulation; primarily useful for verification."""
+        task = self._task
+        if task is not None:
+            await task
+
+    async def _run(self, destination: str) -> None:
+        this_task = asyncio.current_task()
+        try:
+            for delay, segment, progress, next_turn, distance, road, remaining, eta in _STAGES:
+                await self._sleep(delay)
+                display_segment = destination if progress == 100 else segment
+                self._publish(
+                    True,
+                    status="navigating",
+                    destination=destination,
+                    next_turn=next_turn,
+                    distance=distance,
+                    road=road,
+                    remaining=remaining,
+                    eta=eta,
+                    progress=progress,
+                    current_segment=display_segment,
+                )
+                trace.log("NAV UPDATE", segment=display_segment, progress=progress)
+                if progress == 35:
+                    await self._guide("Continue straight.")
+                elif progress == 70:
+                    await self._guide("Turn left in 300 meters.")
+
+            await self._sleep(5)
+            self._publish(
+                False,
+                status="arrived",
+                destination=destination,
+                next_turn="Arrived",
+                distance="0 m",
+                road=destination,
+                remaining="0 km",
+                eta="0 min",
+                progress=100,
+                current_segment=destination,
+            )
+            trace.log("NAV ARRIVED")
+            await self._guide(f"We have arrived at {destination}.")
+        except asyncio.CancelledError:
+            raise
+        finally:
+            if self._task is this_task:
+                self._task = None
+
+    def _publish(self, active: bool, **navigation: Any) -> None:
+        self._dashboard.set(
+            nav_active=active,
+            navigation={**IDLE_NAVIGATION, **navigation},
+        )
+
+    async def _guide(self, text: str) -> None:
+        if self._guidance is not None:
+            await self._safe_guidance(self._guidance, text)
+
+    @staticmethod
+    async def _safe_guidance(callback: GuidanceCallback, text: str) -> None:
+        try:
+            await callback(text)
+        except Exception as exc:
+            # Dashboard progress must survive a closed voice socket/TTS client.
+            trace.failure("NAV GUIDANCE", exc)
+
+    async def _cancel_task(self) -> None:
+        task = self._task
+        self._task = None
+        if task is None or task.done() or task is asyncio.current_task():
+            return
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass

@@ -50,4 +50,10 @@ ENV PYTHONUNBUFFERED=1 \
 # DEMO_MODE=true runs headless (no mic) — flip to false + pass an audio device
 # (and a display) for the full voice stack. See docs/DOCKER.md.
 WORKDIR /app/backend
+
+# The default command is the UNCHANGED voice/CLI engine. The additive FastAPI
+# surface (avatar frontend) is a SEPARATE process on port 8080 — start it by
+# overriding the command, e.g.:
+#   docker compose run --rm -p 8080:8080 bluye-backend python api_server.py
+EXPOSE 8080
 CMD ["python", "main.py"]

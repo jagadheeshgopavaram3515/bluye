@@ -1,0 +1,415 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+
+const API = process.env.NEXT_PUBLIC_BLUYE_API ?? "http://localhost:8080";
+const WS_URL = API.replace(/^http/i, "ws") + "/ws/chat";
+const PICKUP_LINE = "Hey, I'm here. Where are we headed?";
+
+// VAD thresholds — EXACT values from the proven webtest.html hands-free path.
+// autoGainControl ON (browser default) keeps the mic level healthy so these
+// fixed thresholds work without any calibration/adaptation/gain.
+const VAD_START = 0.035; // begin an utterance above this RMS
+const VAD_STOP = 0.018; // below this = silence
+const VAD_SILENCE_MS = 800; // trailing silence that ends an utterance
+const VAD_MIN_MS = 400; // shortest utterance that counts as speech
+const VAD_PEAK_MIN = 0.08; // utterance must contain a real, loud speech peak
+
+/**
+ * VoiceController — makes the dashboard its OWN voice client (not just observer).
+ *
+ *  - opens /ws/chat, captures the mic with the SAME simple browser VAD as the
+ *    proven webtest.html (onset → listening, silence → audio_pcm16)
+ *  - on load, speaks a pickup line and begins hands-free listening (no button)
+ *  - plays Bluye's TTS reply and signals listening / playback_done
+ *
+ * The avatar + state still come from /ws/dashboard (this component does not draw
+ * the avatar). Kiosk: launch chromium with --autoplay-policy=no-user-gesture-
+ * required and pre-granted mic so it starts with zero taps. In a normal browser
+ * a single tap anywhere unlocks audio/mic.
+ */
+export default function VoiceController() {
+  const [needTap, setNeedTap] = useState(false);
+  const wsRef = useRef<WebSocket | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const speakingRef = useRef(false);
+  const busyRef = useRef(false);
+  const currentTurnRef = useRef<string | null>(null);
+  const turnSeqRef = useRef(0);
+  const playbackStartedRef = useRef(false);
+  const playbackHeartbeatRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const cooldownRef = useRef(0);
+  const micStarted = useRef(false);
+  // Hold the audio graph in refs so it can NEVER be garbage-collected mid-session
+  // (mirrors webtest.html's module-level vars; a GC'd ctx/proc kills the mic).
+  const ctxRef = useRef<AudioContext | null>(null);
+  const nodesRef = useRef<{
+    src?: MediaStreamAudioSourceNode;
+    proc?: ScriptProcessorNode;
+    mute?: GainNode;
+    stream?: MediaStream;
+  }>({});
+  const lastUrlRef = useRef<string | null>(null);
+
+  // ---- /ws/chat (drive the conversation) ----
+  useEffect(() => {
+    let stopped = false;
+    function connect() {
+      const ws = new WebSocket(WS_URL);
+      wsRef.current = ws;
+      ws.onmessage = (e) => {
+        try {
+          const m = JSON.parse(e.data);
+          if (m.type !== "pong") console.log("[CLIENT] received type=" + m.type); // STAGE 12 (temp)
+          if (m.type === "navigation_guidance" && m.say && m.turn_id) {
+            playNavigationGuidance(m.say, m.turn_id);
+          } else if (m.type === "done" && m.reply && m.turn_id === currentTurnRef.current) {
+            console.log("[CLIENT] received assistant reply"); // STAGE 12 (temp)
+            speak(m.reply, m.turn_id, m.avatar_emotion ?? "Talking");
+          } else if (m.type === "command" && m.say && m.turn_id === currentTurnRef.current) {
+            speak(m.say, m.turn_id, "Talking");
+          } else if (m.type === "ignored" && m.turn_id === currentTurnRef.current) {
+            releaseTurn(m.turn_id);
+          }
+        } catch {
+          /* ignore */
+        }
+      };
+      ws.onclose = () => {
+        const activeTurn = currentTurnRef.current;
+        if (activeTurn) {
+          releaseTurn(activeTurn);
+          audioRef.current?.pause();
+        }
+        if (!stopped) setTimeout(connect, 1200);
+      };
+      ws.onerror = () => {
+        try {
+          ws.close();
+        } catch {
+          /* noop */
+        }
+      };
+    }
+    connect();
+    // App-level heartbeat: keeps the chat socket warm through long silent gaps.
+    const ping = window.setInterval(() => wsSend({ type: "ping" }), 25000);
+    return () => {
+      stopped = true;
+      window.clearInterval(ping);
+      try {
+        wsRef.current?.close();
+      } catch {
+        /* noop */
+      }
+      clearPlaybackHeartbeat();
+      audioRef.current?.pause();
+    };
+  }, []);
+
+  function wsSend(obj: unknown): boolean {
+    const ws = wsRef.current;
+    const t = (obj as { type?: string })?.type;
+    if (ws && ws.readyState === 1) {
+      console.log("[CLIENT] websocket send type=" + t); // STAGE 4 (temp)
+      ws.send(JSON.stringify(obj));
+      return true;
+    } else {
+      console.log("[CLIENT] websocket send DROPPED type=" + t + " readyState=" + (ws ? ws.readyState : "none")); // STAGE 4 (temp)
+      return false;
+    }
+  }
+
+  function newTurnId(): string {
+    turnSeqRef.current += 1;
+    return `TURN-${String(turnSeqRef.current).padStart(4, "0")}`;
+  }
+
+  function clearPlaybackHeartbeat() {
+    if (playbackHeartbeatRef.current) {
+      clearInterval(playbackHeartbeatRef.current);
+      playbackHeartbeatRef.current = null;
+    }
+  }
+
+  function releaseTurn(turnId: string) {
+    if (currentTurnRef.current !== turnId) return;
+    clearPlaybackHeartbeat();
+    playbackStartedRef.current = false;
+    speakingRef.current = false;
+    busyRef.current = false;
+    currentTurnRef.current = null;
+  }
+
+  function playNavigationGuidance(text: string, turnId: string) {
+    const current = currentTurnRef.current;
+    if (current && current !== turnId) {
+      // The server also waits for dashboard idleness. This small client-side
+      // guard covers the final milliseconds of a browser audio.onended event.
+      window.setTimeout(() => playNavigationGuidance(text, turnId), 100);
+      return;
+    }
+    currentTurnRef.current = turnId;
+    busyRef.current = true;
+    playbackStartedRef.current = false;
+    speak(text, turnId, "Talking");
+  }
+
+  // ---- TTS playback (Bluye's real voice) ----
+  async function speak(text: string, turnId: string, emotion: string): Promise<boolean> {
+    try {
+      const r = await fetch(API + "/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, turn_id: turnId }),
+      });
+      if (!r.ok) {
+        wsSend({ type: "audio_end", turn_id: turnId, reason: "tts_error" });
+        releaseTurn(turnId);
+        return false;
+      }
+      const blob = await r.blob();
+      if (currentTurnRef.current !== turnId) return false;
+      const a = audioRef.current ?? new Audio();
+      audioRef.current = a;
+      a.onplay = () => {
+        if (currentTurnRef.current !== turnId) {
+          a.pause();
+          return;
+        }
+        if (playbackStartedRef.current) return;
+        playbackStartedRef.current = true;
+        speakingRef.current = true;
+        wsSend({ type: "audio_start", turn_id: turnId, emotion });
+        clearPlaybackHeartbeat();
+        playbackHeartbeatRef.current = setInterval(
+          () => wsSend({ type: "playback_heartbeat", turn_id: turnId }),
+          3000
+        );
+      };
+      a.onended = () => {
+        cooldownRef.current = performance.now() + 700; // let echo die
+        wsSend({ type: "audio_end", turn_id: turnId, reason: "ended" });
+        releaseTurn(turnId);
+      };
+      a.onpause = () => {
+        cooldownRef.current = performance.now() + 700;
+        if (playbackStartedRef.current && currentTurnRef.current === turnId) {
+          wsSend({ type: "audio_end", turn_id: turnId, reason: "paused" });
+          releaseTurn(turnId);
+        }
+      };
+      a.onerror = () => {
+        wsSend({ type: "audio_end", turn_id: turnId, reason: "playback_error" });
+        releaseTurn(turnId);
+      };
+      // Revoke the previous clip's URL so long conversations don't leak memory.
+      if (lastUrlRef.current) {
+        try {
+          URL.revokeObjectURL(lastUrlRef.current);
+        } catch {
+          /* noop */
+        }
+      }
+      const url = URL.createObjectURL(blob);
+      lastUrlRef.current = url;
+      a.src = url;
+      await a.play(); // throws if autoplay is blocked
+      return true;
+    } catch {
+      wsSend({ type: "audio_end", turn_id: turnId, reason: "playback_error" });
+      releaseTurn(turnId);
+      return false;
+    }
+  }
+
+  // ---- mic capture + VAD (identical behavior to webtest.html hands-free) ----
+  function f32b64(f32: Float32Array): string {
+    const u8 = new Uint8Array(f32.buffer);
+    let s = "";
+    const CH = 0x8000;
+    for (let i = 0; i < u8.length; i += CH) {
+      s += String.fromCharCode.apply(null, Array.from(u8.subarray(i, i + CH)));
+    }
+    return btoa(s);
+  }
+
+  async function initMic(): Promise<boolean> {
+    if (micStarted.current) return true;
+    let stream: MediaStream;
+    try {
+      // Same constraints as the working webtest page: browser default processing
+      // (autoGainControl ON) so the mic level is healthy for the fixed thresholds.
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+    } catch {
+      return false;
+    }
+    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = new Ctx();
+    try {
+      await ctx.resume();
+    } catch {
+      /* noop */
+    }
+    const rate = ctx.sampleRate;
+    const source = ctx.createMediaStreamSource(stream);
+    const proc = ctx.createScriptProcessor(4096, 1, 1);
+
+    // VAD state (closure-local, exactly like webtest.html).
+    let vSpeaking = false;
+    let vFrames: Float32Array[] = [];
+    let vSilenceAt = 0;
+    let vSpeechAt = 0;
+    let vPeak = 0;
+    let listeningSent = false; // SAFETY: every "listening" must reach audio OR cancel
+    let frameCount = 0; // STAGE 1: throttle the rms log
+
+    const cancelListening = () => {
+      if (listeningSent) {
+        console.log("[VAD] listening cancel");
+        const turnId = currentTurnRef.current;
+        if (turnId) {
+          wsSend({ type: "listening_cancel", turn_id: turnId });
+          releaseTurn(turnId);
+        }
+        listeningSent = false;
+      }
+    };
+    const emit = () => {
+      const len = vFrames.reduce((a, c) => a + c.length, 0);
+      if (!len) {
+        cancelListening();
+        return;
+      }
+      const b = new Float32Array(len);
+      let off = 0;
+      for (const c of vFrames) {
+        b.set(c, off);
+        off += c.length;
+      }
+      // STAGE 3 (temp)
+      console.log(`[CLIENT] sending audio_pcm16 duration=${(b.length / rate).toFixed(2)}s bytes=${b.length * 4}`);
+      const turnId = currentTurnRef.current;
+      if (!turnId) return;
+      wsSend({ type: "listening_end", turn_id: turnId });
+      if (!wsSend({ type: "audio_pcm16", turn_id: turnId, sample_rate: rate, data: f32b64(b) })) {
+        releaseTurn(turnId);
+      }
+      listeningSent = false;
+    };
+
+    proc.onaudioprocess = (e) => {
+      const now = performance.now();
+      // Half-duplex: ignore the mic while Bluye speaks AND a moment after (echo).
+      if (speakingRef.current || now < cooldownRef.current) {
+        if (vSpeaking) cancelListening(); // SAFETY: don't strand a "listening"
+        vSpeaking = false;
+        vFrames = [];
+        vPeak = 0;
+        vSilenceAt = 0;
+        return;
+      }
+      // A turn remains owned from VAD onset through STT, Gemini, TTS generation,
+      // and playback. Do not create an overlapping turn while it is active.
+      if (busyRef.current && !vSpeaking) return;
+      const buf = e.inputBuffer.getChannelData(0);
+      let s = 0;
+      for (let i = 0; i < buf.length; i++) s += buf[i] * buf[i];
+      const rms = Math.sqrt(s / buf.length);
+      if (frameCount++ % 12 === 0) console.log(`[MIC] rms=${rms.toFixed(4)}`); // STAGE 1 (temp)
+
+      if (!vSpeaking) {
+        if (rms > VAD_START) {
+          const turnId = newTurnId();
+          currentTurnRef.current = turnId;
+          busyRef.current = true;
+          vSpeaking = true;
+          vSpeechAt = now;
+          vSilenceAt = 0;
+          vPeak = rms;
+          vFrames = [new Float32Array(buf)];
+          listeningSent = true;
+          console.log(`[MIC] speech detected rms=${rms.toFixed(4)}`); // STAGE 1 (temp)
+          console.log("[CLIENT] sending listening"); // STAGE 2 (temp)
+          if (!wsSend({ type: "listening_start", turn_id: turnId })) {
+            releaseTurn(turnId);
+            vSpeaking = false;
+            vFrames = [];
+            listeningSent = false;
+          }
+        }
+      } else {
+        vFrames.push(new Float32Array(buf));
+        if (rms > vPeak) vPeak = rms;
+        if (rms < VAD_STOP) {
+          if (!vSilenceAt) vSilenceAt = now;
+          else if (now - vSilenceAt > VAD_SILENCE_MS) {
+            console.log("[VAD] silence detected");
+            vSpeaking = false;
+            const longEnough = now - vSpeechAt >= VAD_MIN_MS;
+            const loudEnough = vPeak >= VAD_PEAK_MIN;
+            if (longEnough && loudEnough) emit(); // → audio_pcm16
+            else cancelListening(); // → listening_cancel (discard noise)
+            vFrames = [];
+            vSilenceAt = 0;
+            vPeak = 0;
+          }
+        } else {
+          vSilenceAt = 0;
+        }
+      }
+    };
+
+    const mute = ctx.createGain();
+    mute.gain.value = 0; // no mic echo
+    source.connect(proc);
+    proc.connect(mute);
+    mute.connect(ctx.destination);
+    ctxRef.current = ctx;
+    nodesRef.current = { src: source, proc, mute, stream };
+    micStarted.current = true;
+    return true;
+  }
+
+  async function start() {
+    const mic = await initMic();
+    if (!mic) {
+      setNeedTap(true);
+      return;
+    }
+    // pickup line: avatar talks the greeting, then returns to idle.
+    const turnId = newTurnId();
+    currentTurnRef.current = turnId;
+    busyRef.current = true;
+    wsSend({ type: "avatar", turn_id: turnId, state: "thinking", emotion: "startup", reply: PICKUP_LINE });
+    const ok = await speak(PICKUP_LINE, turnId, "startup"); // startup clip + pickup line, then idle
+    setNeedTap(!ok);
+  }
+
+  // ---- auto-start on load; one tap anywhere unlocks if the browser blocks it ----
+  useEffect(() => {
+    start();
+    const onTap = () => {
+      if (needTap || !micStarted.current) start();
+    };
+    window.addEventListener("pointerdown", onTap);
+    return () => window.removeEventListener("pointerdown", onTap);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  if (!needTap) return null;
+  return (
+    <div onClick={start} className="absolute inset-0 z-50 grid cursor-pointer place-items-center bg-black/55">
+      <div className="rounded-xl border border-cyan/40 bg-ink/80 px-7 py-5 text-center">
+        <div className="text-[19px] font-semibold text-cyan">Tap to wake Bluye</div>
+        <div className="text-[13px] text-[#8fb2d8]">enables microphone + voice</div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Bluye — Voice Test</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font-family: system-ui, sans-serif; background:#0b1020; color:#e8eefc; margin:0; padding:24px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  .sub { color:#7f8bb5; font-size:13px; margin-bottom:18px; }
+  #log { background:#121a33; border:1px solid #243056; border-radius:12px; padding:14px;
+         height:46vh; overflow:auto; line-height:1.5; }
+  .you { color:#7fd0ff; } .bluye { color:#ffd479; } .sys { color:#7f8bb5; font-size:12px; }
+  .row { display:flex; gap:10px; margin-top:14px; align-items:center; flex-wrap:wrap; }
+  button { background:#2b6cff; color:#fff; border:0; border-radius:10px; padding:12px 18px;
+           font-size:15px; cursor:pointer; }
+  button.rec { background:#ff4d4f; } button:disabled { opacity:.5; cursor:default; }
+  input[type=text] { flex:1; min-width:200px; background:#121a33; border:1px solid #243056;
+           color:#e8eefc; border-radius:10px; padding:12px; font-size:15px; }
+  #status { font-size:13px; color:#9fb0e8; margin-left:auto; }
+  .pill { background:#243056; border-radius:999px; padding:3px 10px; font-size:12px; }
+</style>
+</head>
+<body>
+  <h1>🐉 Bluye — Voice Test</h1>
+  <div class="sub">Talk or type. Bluye hears you (STT) → replies (streamed) → speaks back (TTS). <span id="mode" class="pill">normal</span></div>
+
+  <div id="log"></div>
+
+  <div class="row">
+    <button id="hfBtn" style="background:#1faa59">🎙️ Hands-free</button>
+    <button id="recBtn">🎤 Record once</button>
+    <input id="txt" type="text" placeholder="…or type a message and press Enter"/>
+    <button id="sendBtn">Send</button>
+    <span id="status">connecting…</span>
+  </div>
+  <div class="sub" style="margin-top:8px">
+    🎙️ <b>Hands-free</b> = turn it on once, then just talk — Bluye auto-listens, replies in voice, and keeps listening. No buttons per turn.
+  </div>
+
+<script>
+const log = document.getElementById('log');
+const statusEl = document.getElementById('status');
+const modeEl = document.getElementById('mode');
+const recBtn = document.getElementById('recBtn');
+const txt = document.getElementById('txt');
+
+function line(cls, who, text){
+  const d = document.createElement('div');
+  d.className = cls; d.innerHTML = '<b>'+who+':</b> <span></span>';
+  d.querySelector('span').textContent = text;
+  log.appendChild(d); log.scrollTop = log.scrollHeight; return d.querySelector('span');
+}
+function setStatus(s){ statusEl.textContent = s; }
+
+// ---------- API base (works via http://localhost:8080 OR opened as a file://) ----------
+const API_HOST = (location.protocol==='file:' || !location.host) ? 'localhost:8080' : location.host;
+const isHttps  = location.protocol==='https:';
+const httpBase = (isHttps?'https':'http')+'://'+API_HOST;
+const wsUrl    = (isHttps?'wss':'ws')+'://'+API_HOST+'/ws/chat';
+window.onerror = (msg)=>{ try{ line('sys','JS error', msg); }catch(_){} };
+if (location.protocol==='file:') line('sys','note','Opened as a file:// — connecting to '+httpBase+' instead.');
+
+// ---------- WebSocket to the streaming brain ----------
+let ws, replySpan=null, replyText='';
+function connect(){
+  try { ws = new WebSocket(wsUrl); }
+  catch(e){ setStatus('WS url error: '+e.message); return; }
+  ws.onopen  = ()=> setStatus('ready ('+API_HOST+')');
+  ws.onclose = ()=> { setStatus('disconnected — retrying…'); setTimeout(connect, 1500); };
+  ws.onerror = ()=> setStatus('ws error — is the server running on '+API_HOST+'?');
+  ws.onmessage = (e)=>{
+    const m = JSON.parse(e.data);
+    if (m.type === 'transcript') { line('you','You (heard)', m.text || '(nothing)'); }
+    else if (m.type === 'ignored') { line('sys','ignored noise', m.text); setStatus(hf?'hands-free ON — just talk':'ready'); }
+    else if (m.type === 'command') { modeEl.textContent = m.mode; line('sys','system', m.command+' → mode '+m.mode); }
+    else if (m.type === 'sentence') {
+      if (!replySpan){ replySpan = line('bluye','Bluye',''); replyText=''; setStatus('speaking…'); }
+      replyText += (replyText? ' ':'') + m.text; replySpan.textContent = replyText;
+    }
+    else if (m.type === 'done') {
+      replySpan = null; modeEl.textContent = m.mode || 'normal';
+      setStatus('ready'); speak(m.reply);                 // ← VOICE OUT
+    }
+    else if (m.type === 'error') { line('sys','error', m.message); setStatus('ready'); }
+  };
+}
+connect();
+
+// ---------- VOICE OUT: play Bluye's real voice from /tts ----------
+let audioEl = new Audio(), bluyeSpeaking=false, speakCooldownUntil=0;
+audioEl.addEventListener('play',  ()=> bluyeSpeaking=true);
+audioEl.addEventListener('ended', ()=> { bluyeSpeaking=false; speakCooldownUntil=performance.now()+700; // let echo die
+  if (ws && ws.readyState===1) ws.send(JSON.stringify({type:'playback_done'})); });           // dashboard → idle
+audioEl.addEventListener('pause', ()=> { bluyeSpeaking=false; speakCooldownUntil=performance.now()+700; });
+async function speak(text){
+  if (!text) return;
+  try {
+    const r = await fetch(httpBase+'/tts', {method:'POST', headers:{'Content-Type':'application/json'},
+                                   body: JSON.stringify({text})});
+    if (!r.ok) return;
+    const blob = await r.blob();
+    audioEl.src = URL.createObjectURL(blob);
+    audioEl.play().catch(()=>{});
+  } catch(_){}
+}
+
+// ---------- TEXT input ----------
+function sendText(){
+  const v = txt.value.trim(); if (!v || ws.readyState!==1) return;
+  line('you','You', v); txt.value=''; setStatus('thinking…');
+  ws.send(JSON.stringify({type:'text', message:v}));
+}
+document.getElementById('sendBtn').onclick = sendText;
+txt.addEventListener('keydown', e=>{ if(e.key==='Enter') sendText(); });
+
+// ---------- VOICE IN: mic → Float32 PCM → /ws/chat ----------
+let audioCtx, source, processor, stream, chunks=[], recording=false;
+function f32b64(f32){
+  const u8 = new Uint8Array(f32.buffer); let s=''; const CH=0x8000;
+  for (let i=0;i<u8.length;i+=CH) s += String.fromCharCode.apply(null, u8.subarray(i, i+CH));
+  return btoa(s);
+}
+async function startRec(){
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({audio:true});
+  } catch(e){
+    line('sys','mic blocked', e.name+': '+e.message+'  →  click the 🔒 icon next to the URL, set Microphone = Allow, then reload (Ctrl+Shift+R).');
+    setStatus('mic blocked'); return;
+  }
+  audioCtx = new (window.AudioContext||window.webkitAudioContext)();
+  try { await audioCtx.resume(); } catch(_){}
+  source = audioCtx.createMediaStreamSource(stream);
+  processor = audioCtx.createScriptProcessor(4096,1,1);
+  chunks=[]; recording=true;
+  processor.onaudioprocess = e => { if(recording) chunks.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
+  const mute = audioCtx.createGain(); mute.gain.value = 0;       // no mic echo
+  source.connect(processor); processor.connect(mute); mute.connect(audioCtx.destination);
+  recBtn.textContent='⏹ Stop'; recBtn.classList.add('rec'); setStatus('🔴 listening… (speak, then press Stop)');
+}
+function stopRec(){
+  recording=false; recBtn.textContent='🎤 Record once'; recBtn.classList.remove('rec');
+  try { processor.disconnect(); source.disconnect(); stream.getTracks().forEach(t=>t.stop()); } catch(_){}
+  const len = chunks.reduce((a,c)=>a+c.length,0);
+  if (!len){ line('sys','no audio','Captured 0 samples — mic may be muted or blocked. Check the 🔒 icon → Microphone = Allow.'); setStatus('ready'); return; }
+  const secs = (len/(audioCtx.sampleRate||48000)).toFixed(1);
+  const buf = new Float32Array(len); let off=0; for(const c of chunks){ buf.set(c,off); off+=c.length; }
+  setStatus('transcribing '+secs+'s of audio…');
+  ws.send(JSON.stringify({type:'audio_pcm16', sample_rate: audioCtx.sampleRate, data: f32b64(buf)}));
+}
+// ---------- Record-once button (manual) ----------
+recBtn.onclick = ()=>{ recording ? stopRec() : startRec(); };
+
+// ---------- HANDS-FREE: continuous listen, auto-send on a pause (browser VAD) ----------
+const hfBtn = document.getElementById('hfBtn');
+let hf=false, hfStream, hfCtx, hfProc, hfSource, hfRate=16000;
+let vSpeaking=false, vFrames=[], vSilenceAt=0, vSpeechAt=0, vPeak=0;
+// Higher bar so room noise / breathing / echo don't trigger. VAD_PEAK_MIN is the
+// key anti-hallucination guard: an utterance must contain a real, loud speech peak,
+// not just barely cross the start threshold from background hum.
+const VAD_START=0.035, VAD_STOP=0.018, VAD_SILENCE_MS=800, VAD_MIN_MS=400, VAD_PEAK_MIN=0.080;
+
+async function startHF(){
+  try { hfStream = await navigator.mediaDevices.getUserMedia({audio:true}); }
+  catch(e){ line('sys','mic blocked', e.name+': '+e.message+'  →  click 🔒 next to the URL → Microphone = Allow → reload.'); return; }
+  hfCtx = new (window.AudioContext||window.webkitAudioContext)(); try{ await hfCtx.resume(); }catch(_){}
+  hfRate = hfCtx.sampleRate;
+  hfSource = hfCtx.createMediaStreamSource(hfStream);
+  hfProc = hfCtx.createScriptProcessor(4096,1,1);
+  vSpeaking=false; vFrames=[]; vSilenceAt=0;
+  hfProc.onaudioprocess = e=>{
+    const now=performance.now();
+    // Half-duplex: ignore the mic while Bluye speaks AND for a moment after (echo tail).
+    if (bluyeSpeaking || now < speakCooldownUntil){ vSpeaking=false; vFrames=[]; vPeak=0; return; }
+    const buf = e.inputBuffer.getChannelData(0);
+    let s=0; for(let i=0;i<buf.length;i++) s+=buf[i]*buf[i];
+    const rms=Math.sqrt(s/buf.length);
+    if (!vSpeaking){
+      if (rms>VAD_START){ vSpeaking=true; vSpeechAt=now; vSilenceAt=0; vPeak=rms; vFrames=[new Float32Array(buf)]; setStatus('🔴 hearing you…');
+        if (ws && ws.readyState===1) ws.send(JSON.stringify({type:'listening'})); }            // dashboard → listening
+    } else {
+      vFrames.push(new Float32Array(buf)); if (rms>vPeak) vPeak=rms;
+      if (rms<VAD_STOP){
+        if (!vSilenceAt) vSilenceAt=now;
+        else if (now-vSilenceAt > VAD_SILENCE_MS){     // end of utterance
+          vSpeaking=false;
+          const longEnough = (now-vSpeechAt) >= VAD_MIN_MS;
+          const loudEnough = vPeak >= VAD_PEAK_MIN;     // ← must contain real speech, not hum
+          if (longEnough && loudEnough) hfEmit();
+          else setStatus('hands-free ON — just talk');  // discarded noise, keep listening
+          vFrames=[]; vSilenceAt=0; vPeak=0;
+        }
+      } else vSilenceAt=0;
+    }
+  };
+  const mute=hfCtx.createGain(); mute.gain.value=0;
+  hfSource.connect(hfProc); hfProc.connect(mute); mute.connect(hfCtx.destination);
+  hf=true; hfBtn.textContent='🛑 Stop hands-free'; hfBtn.style.background='#ff4d4f';
+  setStatus('hands-free ON — just talk');
+  line('sys','hands-free','Listening continuously — speak naturally; I send each phrase after a short pause.');
+}
+function hfEmit(){
+  const len=vFrames.reduce((a,c)=>a+c.length,0); if(!len) return;
+  const b=new Float32Array(len); let off=0; for(const c of vFrames){ b.set(c,off); off+=c.length; }
+  setStatus('transcribing…');
+  if (ws.readyState===1) ws.send(JSON.stringify({type:'audio_pcm16', sample_rate:hfRate, data:f32b64(b)}));
+}
+function stopHF(){
+  hf=false; hfBtn.textContent='🎙️ Hands-free'; hfBtn.style.background='#1faa59';
+  try{ hfProc.disconnect(); hfSource.disconnect(); hfStream.getTracks().forEach(t=>t.stop()); }catch(_){}
+  setStatus('ready');
+}
+hfBtn.onclick = ()=> hf ? stopHF() : startHF();
+</script>
+</body>
+</html>

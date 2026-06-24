@@ -1,0 +1,8 @@
+/node_modules
+/.next
+/out
+.env*.local
+# Large avatar videos (copy from "D:\Bluye videos" into public/videos)
+/public/videos
+*.tsbuildinfo
+next-env.d.ts

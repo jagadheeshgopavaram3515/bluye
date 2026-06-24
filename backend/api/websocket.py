@@ -1,19 +1,408 @@
 """
-WebSocket bridge — PLACEHOLDER (Bluye Pi ↔ display ↔ Android).
+Streaming voice/chat WebSocket (ADDITIVE — frozen engine untouched).
 
-Planned role:
-  * Bidirectional real-time channel between the Python backend and (a) the
-    Chromium dragon-avatar dashboard and (b) the Flutter Android app.
-  * Pushes Bus events (status / subtitle / mood / telemetry) at the display's
-    frame cadence; receives voice-text relay + control messages.
+`/ws/chat` gives the avatar frontend DESKTOP-SPEED talking: it streams Bluye's
+reply sentence-by-sentence as Gemini produces it (exactly like the voice
+pipeline), so the avatar can start its Talking animation + TTS on sentence 1
+instead of waiting for the whole reply. It reuses:
+  * GeminiClient.stream()  — the same single streaming Gemini call
+  * GeminiAudioSTT         — Bluye's own Telugu/Hindi-capable audio STT
+  * api.bridge / api.runtime — emotion/language/mode + shared beast state
 
-Not implemented yet. Reuses the existing Bus (assistant.core.events) as the
-single source of truth — this is just a transport in front of it.
+NO new Gemini call is added (audio STT is the existing HYBRID path; conversation
+is the existing stream). Beast mode is shared with /chat via api.runtime.
+
+Client -> server messages (JSON):
+  {"type":"text","message":"hello"}
+  {"type":"audio_pcm16","sample_rate":16000,"data":"<base64 float32 mono PCM>"}
+
+Server -> client messages (JSON), in order:
+  {"type":"transcript","text":"..."}            # only for audio input
+  {"type":"command","command":"beast_activation","mode":"beast"}   # beast toggles
+  {"type":"sentence","index":0,"text":"..."}    # one per sentence, streamed
+  {"type":"done","reply":"...","emotion":"...","language":"...","mode":"..."}
+  {"type":"error","message":"..."}
 """
 from __future__ import annotations
 
+import asyncio
+import base64
+import re
+import time
 
-async def serve(bus, host: str = "0.0.0.0", port: int = 8765):
-    """Start the WebSocket server. TODO: implement in the Pi phase."""
-    raise NotImplementedError(
-        "WebSocket bridge not implemented yet — placeholder for Bluye.")
+from fastapi import WebSocket, WebSocketDisconnect
+
+from api import bridge, runtime, trace
+from api.dashboard import dashboard, speaking_emotion
+from bluye.navigation import NavigationSimulator
+
+navigation = NavigationSimulator(dashboard)
+
+# Gemini audio STT hallucinates on non-speech (silence/room noise): it emits
+# timestamp strings ("00:00:00.677 - 00:01:21.000"), bracketed tags ("[music]"),
+# or a stray junk word. Reject those BEFORE they reach the brain so the bot never
+# replies to phantom input.
+_TIMESTAMP_RE = re.compile(r"\d{1,2}:\d{2}")
+_BRACKET_RE = re.compile(r"^[\[\(\<].*[\]\)\>]$")
+
+# Model labels for the trace layer ONLY (read-only; not used for any call).
+from assistant import config as _cfg  # noqa: E402
+_STT_MODEL = _cfg.HYBRID_STT_MODEL
+_LLM_MODEL = _cfg.GEMINI_MODEL
+
+
+def _is_noise_transcript(text: str) -> bool:
+    t = (text or "").strip()
+    if len(t) < 2:
+        return True                                  # empty / single char
+    if _TIMESTAMP_RE.search(t):
+        return True                                  # timestamp hallucination
+    if _BRACKET_RE.match(t):
+        return True                                  # "[music]", "(silence)", etc.
+    letters = sum(ch.isalpha() for ch in t)          # counts Telugu/Hindi/English letters
+    if letters < 2:
+        return True                                  # mostly digits/symbols
+    return False
+
+
+# Beast-mode spoken lines, EN/HI/TE. The toggle is deterministic (no Gemini), so
+# the line is canned per the spec; we pick the script matching the user's input.
+_BEAST_LINES = {
+    "activate": {
+        "en": "Alright. Tighten in. I'm going full speed.",
+        "hi": "ठीक है। अब पूरी रफ्तार पर चलते हैं।",
+        "te": "సరే. ఇప్పుడు పూర్తి వేగంతో వెళ్దాం.",
+    },
+    "deactivate": {
+        "en": "Deactivating beast mode. Back to normal.",
+        "hi": "बीस्ट मोड बंद कर रहा हूँ। अब सामान्य उड़ान।",
+        "te": "బీస్ట్ మోడ్ ఆపుతున్నాను. మళ్లీ సాధారణ స్థితికి వస్తున్నాను.",
+    },
+}
+
+
+def _beast_line(user_text: str, activating: bool) -> str:
+    """Canned beast on/off line in the user's language (en|hi|te)."""
+    lang = bridge.detect_language(user_text)
+    return _BEAST_LINES["activate" if activating else "deactivate"].get(lang, _BEAST_LINES["activate" if activating else "deactivate"]["en"])
+
+
+def _decode_pcm(data_b64: str, sample_rate: int):
+    """base64 float32 mono PCM -> float32 ndarray at 16 kHz (resampled if needed)."""
+    import numpy as np
+
+    raw = base64.b64decode(data_b64)
+    audio = np.frombuffer(raw, dtype="<f4").astype("float32")
+    target = 16000
+    if sample_rate and sample_rate != target and audio.size:
+        # Simple linear resample to the rate Bluye's STT expects.
+        n_out = int(round(audio.size * target / sample_rate))
+        if n_out > 0:
+            x_old = np.linspace(0.0, 1.0, num=audio.size, endpoint=False)
+            x_new = np.linspace(0.0, 1.0, num=n_out, endpoint=False)
+            audio = np.interp(x_new, x_old, audio).astype("float32")
+    return audio
+
+
+async def ws_chat(websocket: WebSocket) -> None:
+    await websocket.accept()
+    turn: str | None = None  # READ-ONLY trace: current voice turn id
+    owner_id = f"ws-{id(websocket)}"
+    send_lock = asyncio.Lock()
+
+    async def send_json(payload: dict) -> None:
+        # Simulator guidance and client pings can land on the same clock tick.
+        # Serialize ASGI sends so navigation never races the normal chat stream.
+        async with send_lock:
+            await websocket.send_json(payload)
+
+    async def send_navigation_guidance(text: str) -> None:
+        """Push simulator speech through the existing browser /tts playback path.
+
+        Navigation updates happen outside normal Gemini turns. Claim a dashboard
+        turn before each delayed line so the existing audio_start/audio_end
+        messages retain their current avatar synchronization semantics.
+        """
+        nonlocal turn
+        snap = dashboard.snapshot()
+        guidance_turn = turn if turn and snap.get("turn_id") == turn else None
+        if guidance_turn is None:
+            # A user turn wins over background guidance. Wait until its real
+            # playback ends, then claim a fresh navigation-only turn.
+            while dashboard.snapshot().get("turn_id") is not None:
+                await asyncio.sleep(0.1)
+            guidance_turn = f"NAV-{time.monotonic_ns()}"
+            if dashboard.begin_turn(
+                guidance_turn,
+                owner_id,
+                reply=text,
+                assistant_text=text,
+            ) is None:
+                return
+            dashboard.transition(guidance_turn, "thinking", "thinking")
+            turn = guidance_turn
+        else:
+            dashboard.transition(
+                guidance_turn,
+                "thinking",
+                "thinking",
+                reply=text,
+                assistant_text=text,
+            )
+        await send_json({
+            "type": "navigation_guidance",
+            "say": text,
+            "turn_id": guidance_turn,
+        })
+    try:
+        while True:
+            msg = await websocket.receive_json()
+            mtype = msg.get("type")
+
+            # ---- keepalive: client heartbeat for long idle gaps ---------------
+            if mtype == "ping":
+                await send_json({"type": "pong", "turn_id": turn})
+                continue
+
+            # ---- passive dashboard signals (no Gemini / no reply) -------------
+            if mtype in ("listening", "listening_start"):
+                # voice client detected the user started speaking (VAD onset)
+                requested_turn = (msg.get("turn_id") or "").strip()
+                turn = requested_turn or trace.new_turn()
+                if requested_turn:
+                    trace.register_turn()
+                if dashboard.begin_turn(turn, owner_id) is None:
+                    await send_json({"type": "ignored", "turn_id": turn,
+                                               "reason": "dashboard busy with a newer turn"})
+                    turn = None
+                    continue
+                trace.log("LISTENING START", turn)
+                trace.log("VAD START", turn)  # READ-ONLY
+                await send_json({"type": "listening_start", "turn_id": turn})
+                continue
+            if mtype == "listening_end":
+                msg_turn = (msg.get("turn_id") or "").strip()
+                if msg_turn == turn:
+                    trace.log("LISTENING END", turn, result="audio_sent")
+                continue
+            if mtype == "listening_cancel":
+                # VAD onset fired but the utterance was rejected (too quiet/short)
+                # → clear the listening state so the avatar doesn't stay stuck.
+                msg_turn = (msg.get("turn_id") or "").strip()
+                if msg_turn and msg_turn == turn:
+                    trace.log("LISTENING END", turn, result="cancel")
+                    trace.log("VAD END", turn, result="cancel")  # READ-ONLY
+                    dashboard.transition(turn, "idle", "idle-default")
+                    turn = None
+                continue
+            if mtype == "audio_start":
+                msg_turn = (msg.get("turn_id") or "").strip()
+                avatar_emotion = (msg.get("emotion") or "Talking").strip()
+                if msg_turn == turn and dashboard.transition(turn, "speaking", avatar_emotion) is not None:
+                    trace.log("AUDIO ONPLAY", turn)
+                    trace.log("TALKING START", turn)
+                continue
+            if mtype == "playback_heartbeat":
+                dashboard.playback_heartbeat((msg.get("turn_id") or "").strip())
+                continue
+            if mtype in ("audio_end", "playback_done"):
+                # Actual browser playback ended/paused/failed → back to idle.
+                msg_turn = (msg.get("turn_id") or "").strip()
+                if msg_turn == turn and dashboard.transition(turn, "idle", "idle-default") is not None:
+                    trace.log("AUDIO ONENDED", turn, reason=msg.get("reason", "ended"))
+                    trace.log("IDLE", turn)
+                    turn = None
+                continue
+            if mtype == "avatar":
+                # frontend-driven avatar (e.g. the auto-start pickup line) — set
+                # the dashboard state directly, no Gemini.
+                requested_turn = (msg.get("turn_id") or "").strip()
+                turn = requested_turn or trace.new_turn()
+                startup_emotion = (msg.get("emotion") or "thinking").strip()
+                dashboard.begin_turn(
+                    turn,
+                    owner_id,
+                    emotion=startup_emotion,
+                    reply=msg.get("reply"),
+                    assistant_text=msg.get("reply"),
+                )
+                dashboard.transition(turn, "thinking", startup_emotion)
+                continue
+
+            # ---- resolve the user's text (typed, or transcribed audio) --------
+            if mtype == "text":
+                user_text = (msg.get("message") or "").strip()
+            elif mtype == "audio_pcm16":
+                msg_turn = (msg.get("turn_id") or "").strip()
+                if msg_turn:
+                    if turn != msg_turn:
+                        await send_json({"type": "ignored", "turn_id": msg_turn,
+                                                   "reason": "stale audio turn"})
+                        continue
+                else:
+                    # Compatibility for older clients: claim a server-generated turn.
+                    turn = trace.new_turn()
+                    if dashboard.begin_turn(turn, owner_id) is None:
+                        await send_json({"type": "ignored", "turn_id": turn,
+                                                   "reason": "dashboard busy"})
+                        turn = None
+                        continue
+                stt = runtime.get_audio_stt()
+                text = None
+                if stt is not None:
+                    try:
+                        audio = _decode_pcm(msg.get("data", ""), int(msg.get("sample_rate", 16000)))
+                        trace.log("VAD END", turn, bytes=audio.nbytes)  # READ-ONLY
+                        trace.log("AUDIO RECEIVED", turn, bytes=audio.nbytes)
+                        trace.log("STT START", turn, model=_STT_MODEL, endpoint="generateContent")
+                        _t = time.perf_counter()
+                        # STT is a blocking call — run it off the event loop so the
+                        # WebSocket keepalive isn't starved (prevents mid-convo drops).
+                        text = await asyncio.to_thread(stt.transcribe, audio)
+                        _dt = time.perf_counter() - _t
+                        trace.record_latency("stt", _dt)
+                        trace.gemini("STT", _STT_MODEL, "generateContent",
+                                     "200" if text else "empty/429", _dt, turn)
+                        trace.log("STT RESULT", turn, transcript=repr((text or "")[:60]),
+                                  latency=f"{_dt:.2f}s")
+                    except Exception as e:
+                        trace.failure("STT", e, turn)
+                        text = None
+                user_text = (text or "").strip()
+                # Drop STT hallucinations from noise/silence — do NOT reply to them,
+                # and clear the listening state so the avatar returns to idle.
+                if _is_noise_transcript(user_text):
+                    trace.mark_turn(False)  # READ-ONLY: turn ended with no usable transcript
+                    ignored_turn = turn
+                    dashboard.transition(ignored_turn, "idle", "idle-default")
+                    await send_json({"type": "ignored", "text": user_text,
+                                               "reason": "non-speech / STT hallucination",
+                                               "turn_id": ignored_turn})
+                    trace.log("LISTENING END", ignored_turn, result="ignored")
+                    turn = None
+                    continue
+                dashboard.transition(turn, "thinking", "thinking", user_text=user_text)
+                trace.log("THINKING START", turn)
+                await send_json({"type": "transcript", "text": user_text,
+                                           "turn_id": turn})
+            else:
+                await send_json({"type": "error", "message": f"unknown type: {mtype!r}",
+                                           "turn_id": turn})
+                continue
+
+            if mtype == "text":
+                requested_turn = (msg.get("turn_id") or "").strip()
+                turn = requested_turn or trace.new_turn()
+                if requested_turn:
+                    trace.register_turn()
+                if dashboard.begin_turn(turn, owner_id) is None:
+                    await send_json({"type": "ignored", "turn_id": turn,
+                                               "reason": "dashboard busy"})
+                    turn = None
+                    continue
+                dashboard.transition(turn, "thinking", "thinking", user_text=user_text)
+                trace.log("THINKING START", turn)
+
+            if not user_text:
+                await send_json({"type": "error", "message": "empty message",
+                                           "turn_id": turn})
+                continue
+
+            # ---- mock navigation: deterministic state + direct TTS, no Gemini -
+            nav_intent = bridge.detect_navigation_intent(user_text)
+            if nav_intent:
+                if nav_intent["action"] == "stop":
+                    await navigation.cancel(send_navigation_guidance)
+                else:
+                    await navigation.start(nav_intent["destination"], send_navigation_guidance)
+                trace.mark_turn(True)
+                continue
+
+            # ---- beast mode: deterministic, no Gemini call --------------------
+            cmd = bridge.detect_beast_command(user_text)
+            if cmd == "activate":
+                runtime.beast.set(True)
+                line = _beast_line(user_text, True)
+                dashboard.set(mode="beast_activation", user_text=user_text, reply=line, assistant_text=line)
+                await send_json({"type": "command", "command": "beast_activation", "mode": "beast", "say": line, "turn_id": turn})
+                dashboard.set(mode="beast")
+                continue
+            if cmd == "deactivate":
+                runtime.beast.set(False)
+                line = _beast_line(user_text, False)
+                dashboard.set(mode="beast_deactivation", user_text=user_text, reply=line, assistant_text=line)
+                await send_json({"type": "command", "command": "beast_deactivation", "mode": "normal", "say": line, "turn_id": turn})
+                dashboard.set(mode="normal")
+                continue
+
+            # ---- music / maps: show those panels ONLY when asked in voice -----
+            ui = bridge.detect_ui_intent(user_text)
+            if ui:
+                dashboard.set(**ui)
+
+            # ---- generate the reply (same single Gemini call) ----------------
+            # GeminiClient.stream is a BLOCKING generator. Run the whole generation
+            # off the event loop (asyncio.to_thread) so WebSocket pings keep flowing
+            # and the connection never drops mid-conversation. We then forward the
+            # collected sentences (fast, non-blocking).
+            client = runtime.get_gemini_client()
+            trace.log("LLM START", turn, model=_LLM_MODEL, endpoint="streamGenerateContent")  # READ-ONLY
+            _t = time.perf_counter()
+            try:
+                # Bound the generation so a stalled/rate-limited Gemini call can
+                # NEVER hang the socket forever (the cause of "Bluye suddenly
+                # stopped speaking"). The loop always recovers to a spoken reply.
+                parts: list[str] = await asyncio.wait_for(
+                    asyncio.to_thread(lambda: list(client.stream(user_text))),
+                    timeout=30,
+                )
+            except (asyncio.TimeoutError, Exception) as e:
+                trace.failure("GEMINI", e, turn)  # READ-ONLY
+                parts = []
+            for idx, sentence in enumerate(parts):
+                await send_json({"type": "sentence", "index": idx, "text": sentence,
+                                           "turn_id": turn})
+
+            reply = " ".join(parts).strip()
+            _dt = time.perf_counter() - _t
+            trace.record_latency("llm", _dt)
+            trace.gemini("LLM", _LLM_MODEL, "streamGenerateContent",  # READ-ONLY
+                         "200" if reply else "empty/429", _dt, turn)
+            trace.log("LLM RESPONSE", turn, tokens=f"~{len(reply.split())}",  # word-approx
+                      latency=f"{_dt:.2f}s", reply=repr(reply[:60]))
+            if not reply:
+                # Graceful fallback so the avatar returns to talking→idle instead
+                # of freezing mid-conversation on a thinking/blank state.
+                reply = "Sorry, I lost that for a second — say it again?"
+            # Reply text is ready, but the avatar remains THINKING through browser
+            # TTS generation. Only the client's audio.onplay may enter speaking.
+            dashboard.transition(
+                turn,
+                "thinking",
+                "thinking",
+                reply=reply,
+                assistant_text=reply,
+            )
+            trace.log("REPLY READY", turn)
+            await send_json({
+                "type": "done",
+                "turn_id": turn,
+                "reply": reply,
+                "emotion": bridge.derive_emotion(user_text, reply),
+                "avatar_emotion": speaking_emotion(user_text, reply),
+                "language": bridge.detect_language(reply),
+                "mode": runtime.beast.mode,
+            })
+            trace.log("FRONTEND SENT REPLY", turn)  # READ-ONLY
+            trace.mark_turn(True)                   # READ-ONLY: turn completed
+    except WebSocketDisconnect:
+        return
+    except Exception as e:  # never let one bad frame kill the socket silently
+        trace.failure("WEBSOCKET", e, turn)  # READ-ONLY
+        try:
+            await send_json({"type": "error", "message": str(e),
+                                       "turn_id": turn})
+        except Exception:
+            pass
+    finally:
+        dashboard.owner_disconnected(owner_id)

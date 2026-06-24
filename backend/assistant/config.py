@@ -28,7 +28,10 @@ GEMINI_MODEL = _get("GEMINI_MODEL", "gemini-2.5-flash")
 GEMINI_FALLBACK_MODELS = [m.strip() for m in _get(
     "GEMINI_FALLBACK_MODELS", "gemini-2.5-flash-lite,gemini-flash-lite-latest"
 ).split(",") if m.strip()]
-ASSISTANT_NAME = _get("ASSISTANT_NAME", "Bluye")
+ASSISTANT_NAME = _get("ASSISTANT_NAME", "Bluey")
+# The one person Bluey treats as its bonded companion.  A shared microphone is
+# not proof of identity: other people can talk through the same input channel.
+PRIMARY_COMPANION_NAME = _get("PRIMARY_COMPANION_NAME", "Jagadheesh")
 # Seconds to back off after a 429 before falling through to the next model.
 GEMINI_RATE_LIMIT_DELAY = float(_get("GEMINI_RATE_LIMIT_DELAY", "0.5"))
 # Max number of recent history messages included in the Gemini prompt.
