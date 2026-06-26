@@ -1,0 +1,448 @@
+======================================================================
+ BLUYE - FULL SESSION CONVERSATION + TRACE AUDIT
+======================================================================
+
+CONVERSATION  (what you said -> what Bluye replied)
+----------------------------------------------------------------------
+[09:19:36] You  : Hey Bluie, tell me a short joke.   (STT 2.79s)
+[09:20:14] You  : Hey Bluey, tell me a short joke.   (STT 3.04s)
+[09:20:27] Bluye: Why did the dragon cross the road? Because he saw you were a
+[09:20:42] You  : Tu tu tu tu tu tu, tu tu tu tu tu tu   (STT 12.53s)
+[09:20:48] Bluye: Are you trying to start a song or just making up your own la
+[09:21:00] You  : ಗೌರಮ್ಮನ ತೆಗಿತವ ಪುಣ್ಯ ಗೌರಮ್ಮನ ತೆಗಿತವ ಪುಣ್ಯ ಗೌರಮ್ಮನ ತೆಗಿತವ ಪುಣ   (STT 12.29s)
+[09:21:02] Bluye: ఏమిటి అది? మళ్ళీ ఏదైనా కొత్త పాట పాడుతున్నావా లేక నా చెవులకి
+[09:21:50] You  : Dui, what is the time?   (STT 6.51s)
+[09:21:51] Bluye: "It is 09:21 AM. We have the whole day ahead of us, so let's "
+[09:22:06] You  : Where should we go? Give me a plan.   (STT 2.39s)
+[09:22:07] Bluye: "We have been talking about Golconda all morning, so let's he"
+[09:22:38] You  : Remember Mini TTD is my favorite place in the whole world.   (STT 13.55s)
+[09:22:49] Bluye: I remember. You feel different the moment we get close to th
+[09:22:58] You  : dui   (STT 9.90s)
+[09:23:07] Bluye: That is barely two. If you are trying to count how many hour
+[09:23:15] You  : Mini Tirupati is my favorite place in the whole world.   (STT 7.61s)
+[09:23:25] Bluye: I know. Every time we get close, I can feel you stop fightin
+[09:24:08] You  : తెలుగులో మాట్లాడు బ్లూయి.   (STT 2.96s)
+[09:24:15] Bluye: సరే, అలాగే మాట్లాడతాను. నీకు ఏమనిపిస్తుందో చెప్పు, మనం ఎక్కడ
+[09:24:34] You  : Jubilee Hills Minar Tirupati Temple na favorite place.   (STT 2.55s)
+[09:24:35] Bluye: అక్కడి ప్రశాంతత బాగుంటుంది, అందుకే నీకు అంత ఇష్టం. దారిలో ట్
+[09:25:16] You  : Zero.   (STT 2.96s)
+[09:25:17] Bluye: ఏంటి సున్నా? దేని గురించి మాట్లాడుతున్నావు, ఏమీ మిగలలేదా లేక
+[09:25:36] You  : Mujhe bahut bhook lag rahi hai, bura bhai.   (STT 2.25s)
+[09:25:45] Bluye: पेट में इतनी आवाज़ें आ रही हैं कि डर लग रहा है कहीं तू मुझे ह
+[09:27:37] You  : Activate beast mode.   (STT 10.04s)
+[09:27:56] You  : Deactivate beast mode.   (STT 3.50s)
+[09:28:09] You  : Are you happy, Bluey?   (STT 4.56s)
+[09:28:18] Bluye: I am right here with you, and the wind is perfect for flying
+[09:28:45] You  : Let's fly and reach the sky today.   (STT 12.73s)
+[09:29:15] Bluye: "Let's go. The wind is calling and I'm ready to leave the gro"
+[09:30:00] You  : Do it. What you think?   (STT 4.61s)
+[09:30:01] Bluye: I think we should chase the sun until the clouds feel like h
+[09:30:37] You  : Tell me a joke, Bluey.   (STT 13.86s)
+[09:30:38] Bluye: Why did the chicken cross the road? To get away from a drago
+[09:30:41] You  : Tell me a joke Blue.   (STT 2.81s)
+[09:30:42] Bluye: Why did the dragon refuse to eat the knight? Because he hear
+[09:30:59] You  : What do you think about freedom?   (STT 3.26s)
+[09:31:00] Bluye: Freedom is the open sky without a rider to tell me which way
+[09:31:36] You  : Tell me about Bruce Lee.   (STT 12.08s)
+[09:31:38] Bluye: He was like a storm trapped in a human form, fast as a whip 
+[09:32:02] You  : Do you think he is the greatest fighter of the all time?   (STT 2.53s)
+[09:32:06] Bluye: He moved with a flow that made gravity look like a suggestio
+[09:32:28] You  : To me, he is my greatest inspiration.   (STT 3.95s)
+[09:32:46] Bluye: "He knew that a fight isn't just about strength, but about ho"
+[09:33:16] You  : Okay.   (STT 3.12s)
+[09:33:16] Bluye: Ready when you are. Where to?
+[09:33:19] You  : yeda clap   (STT 2.52s)
+[09:33:20] Bluye: Jubilee Hills ki velthunnamu kada, akkade chuddam pad.
+[09:33:47] You  : Map my way to Jubliee Hills, Miniteidi Temple from my home.   (STT 2.48s)
+[09:33:49] Bluye: Attapur nunchi Jubilee Hills ki daari chusthunna. Akkada Min
+[09:34:41] You  : Ok, take a look.   (STT 2.64s)
+[09:34:42] Bluye: దారంతా చూశాను. అత్తాపూర్ నుండి జూబ్లీహిల్స్ వైపు బయలుదేరడాని
+[09:35:24] You  : ओके बाय ब्रो।   (STT 13.23s)
+[09:35:26] Bluye: अरे, इतनी जल्दी? ठीक है, फिर मिलते हैं।
+
+
+FULL RAW TRACE  (every event, per turn)
+----------------------------------------------------------------------
+[09:19:19.561][BOOT]
+[09:19:19.561][BOOT] env_file=D:\Bluye\backend\.env
+[09:19:19.561][BOOT] GOOGLE_API_KEY=AQ.Ab8RN...
+[09:19:19.561][BOOT] GEMINI_MODEL=gemini-flash-lite-latest
+[09:19:19.561][BOOT] HYBRID_STT_MODEL=gemini-flash-lite-latest
+[09:19:19.561][BOOT] TTS_BACKEND=edge
+[09:19:19.561][BOOT] MEMORY_EMBED_BACKEND=auto
+[09:19:19.561][BOOT] DATA_DIR=d:/Bluye/data
+[09:19:19.561][BOOT] STT_MODEL_SIZE=base
+[09:19:19.561][BOOT] STT_DEVICE=cpu
+[09:19:19.561][BOOT] STT_COMPUTE_TYPE=int8
+[09:19:19.561][INIT] FastAPI
+[09:19:19.561][INIT] Dashboard
+[09:19:19.561][INIT] WebSocket
+[09:19:19.731][FRONTEND CONNECTED] client_id=127.0.0.1:65043 ip=127.0.0.1 timestamp=09:19:19.730
+[09:19:34.154][INIT] GeminiAudioSTT startup=2.143s
+[09:19:34.155][TURN-0001][VAD END] bytes=141312
+[09:19:34.155][TURN-0001][AUDIO RECEIVED] bytes=141312
+[09:19:34.155][TURN-0001][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:19:36.948][TURN-0001][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=200 latency=2.79s
+[09:19:36.948][TURN-0001][STT RESULT] transcript='Hey Bluie, tell me a short joke.' latency=2.79s
+[09:19:37.448][INIT] GeminiClient startup=0.046s
+[09:19:37.448][TURN-0001][LLM START] model=gemini-flash-lite-latest endpoint=streamGenerateContent
+[09:19:59.086][VAD START]
+[09:20:09.165][TURN-0002][VAD END] bytes=404140
+[09:20:09.165][TURN-0002][AUDIO RECEIVED] bytes=404140
+[09:20:09.165][TURN-0002][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:20:11.620][TURN-0003][VAD END] bytes=141312
+[09:20:11.620][TURN-0003][AUDIO RECEIVED] bytes=141312
+[09:20:11.620][TURN-0003][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:20:12.459][TURN-0002][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=empty/429 latency=3.31s
+[09:20:12.459][TURN-0002][STT RESULT] transcript='' latency=3.31s
+[09:20:12.474][VAD START]
+[09:20:14.658][TURN-0003][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=200 latency=3.04s
+[09:20:14.658][TURN-0003][STT RESULT] transcript='Hey Bluey, tell me a short joke.' latency=3.04s
+[09:20:14.658][TURN-0003][LLM START] model=gemini-flash-lite-latest endpoint=streamGenerateContent
+[09:20:18.304][VAD START]
+[09:20:27.498][TURN-0003][GEMINI] kind=LLM model=gemini-flash-lite-latest endpoint=streamGenerateContent status=200 latency=12.84s
+[09:20:27.498][TURN-0003][LLM RESPONSE] tokens=~25 latency=12.84s reply='Why did the dragon cross the road? Because he saw you were a'
+[09:20:27.498][TURN-0003][FRONTEND SENT REPLY]
+[09:20:30.347][TURN-0004][VAD END] bytes=469676
+[09:20:30.367][TURN-0004][AUDIO RECEIVED] bytes=469676
+[09:20:30.368][TURN-0004][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:20:42.908][TURN-0004][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=200 latency=12.53s
+[09:20:42.908][TURN-0004][STT RESULT] transcript='Tu tu tu tu tu tu, tu tu tu tu tu tu' latency=12.53s
+[09:20:42.908][TURN-0004][LLM START] model=gemini-flash-lite-latest endpoint=streamGenerateContent
+[09:20:48.319][TURN-0004][GEMINI] kind=LLM model=gemini-flash-lite-latest endpoint=streamGenerateContent status=200 latency=5.41s
+[09:20:48.319][TURN-0004][LLM RESPONSE] tokens=~15 latency=5.41s reply='Are you trying to start a song or just making up your own la'
+[09:20:48.320][TURN-0004][FRONTEND SENT REPLY]
+[09:20:48.320][VAD START]
+Batches:   0%|          | 0/1 [00:00<?, ?it/s][09:20:48.342][TURN-0005][VAD END] bytes=518828
+[09:20:48.342][TURN-0005][AUDIO RECEIVED] bytes=518828
+[09:20:48.342][TURN-0005][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:21:00.633][TURN-0005][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=200 latency=12.29s
+[09:21:00.634][TURN-0005][STT RESULT] transcript='ಗೌರಮ್ಮನ ತೆಗಿತವ ಪುಣ್ಯ ಗೌರಮ್ಮನ ತೆಗಿತವ ಪುಣ್ಯ ಗೌರಮ್ಮನ ತೆಗಿತವ ಪುಣ' latency=12.29s
+[09:21:00.634][TURN-0005][LLM START] model=gemini-flash-lite-latest endpoint=streamGenerateContent
+Batches:   0%|          | 0/1 [00:00<?, ?it/s][09:21:02.229][TURN-0005][GEMINI] kind=LLM model=gemini-flash-lite-latest endpoint=streamGenerateContent status=200 latency=1.59s
+[09:21:02.229][TURN-0005][LLM RESPONSE] tokens=~12 latency=1.59s reply='ఏమిటి అది? మళ్ళీ ఏదైనా కొత్త పాట పాడుతున్నావా లేక నా చెవులకి'
+[09:21:02.231][TURN-0005][FRONTEND SENT REPLY]
+[09:21:02.231][VAD START]
+[09:21:02.242][TURN-0006][VAD END] bytes=262144
+[09:21:02.243][TURN-0006][AUDIO RECEIVED] bytes=262144
+[09:21:02.243][TURN-0006][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:21:12.253][TURN-0006][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=empty/429 latency=10.01s
+[09:21:12.253][TURN-0006][STT RESULT] transcript='' latency=10.01s
+[09:21:17.611][VAD START]
+[09:21:20.420][TURN-0007][VAD END] bytes=180224
+[09:21:20.420][TURN-0007][AUDIO RECEIVED] bytes=180224
+[09:21:20.420][TURN-0007][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:21:35.431][TURN-0007][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=empty/429 latency=15.01s
+[09:21:35.431][TURN-0007][STT RESULT] transcript='' latency=15.01s
+[09:21:41.646][VAD START]
+[09:21:43.797][TURN-0008][VAD END] bytes=87380
+[09:21:43.797][TURN-0008][AUDIO RECEIVED] bytes=87380
+[09:21:43.797][TURN-0008][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:21:50.308][TURN-0008][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=200 latency=6.51s
+[09:21:50.308][TURN-0008][STT RESULT] transcript='Dui, what is the time?' latency=6.51s
+[09:21:50.308][TURN-0008][LLM START] model=gemini-flash-lite-latest endpoint=streamGenerateContent
+[09:21:51.260][TURN-0008][GEMINI] kind=LLM model=gemini-flash-lite-latest endpoint=streamGenerateContent status=200 latency=0.95s
+[09:21:51.260][TURN-0008][LLM RESPONSE] tokens=~21 latency=0.95s reply="It is 09:21 AM. We have the whole day ahead of us, so let's "
+[09:21:51.260][TURN-0008][FRONTEND SENT REPLY]
+[09:22:00.451][VAD START]
+[09:22:03.699][TURN-0009][VAD END] bytes=207532
+[09:22:03.699][TURN-0009][AUDIO RECEIVED] bytes=207532
+[09:22:03.699][TURN-0009][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:22:06.087][TURN-0009][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=200 latency=2.39s
+[09:22:06.087][TURN-0009][STT RESULT] transcript='Where should we go? Give me a plan.' latency=2.39s
+[09:22:06.087][TURN-0009][LLM START] model=gemini-flash-lite-latest endpoint=streamGenerateContent
+[09:22:07.051][TURN-0009][GEMINI] kind=LLM model=gemini-flash-lite-latest endpoint=streamGenerateContent status=200 latency=0.96s
+[09:22:07.053][TURN-0009][LLM RESPONSE] tokens=~35 latency=0.96s reply="We have been talking about Golconda all morning, so let's he"
+Batches:   0%|          | 0/1 [00:00<?, ?it/s][09:22:07.054][TURN-0009][FRONTEND SENT REPLY]
+[09:22:20.351][VAD START]
+[09:22:25.089][TURN-0010][VAD END] bytes=300372
+[09:22:25.089][TURN-0010][AUDIO RECEIVED] bytes=300372
+[09:22:25.089][TURN-0010][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:22:38.642][TURN-0010][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=200 latency=13.55s
+[09:22:38.642][TURN-0010][STT RESULT] transcript='Remember Mini TTD is my favorite place in the whole world.' latency=13.55s
+[09:22:38.642][TURN-0010][LLM START] model=gemini-flash-lite-latest endpoint=streamGenerateContent
+Batches:   0%|          | 0/1 [00:00<?, ?it/s][09:22:49.021][TURN-0010][GEMINI] kind=LLM model=gemini-flash-lite-latest endpoint=streamGenerateContent status=200 latency=10.38s
+[09:22:49.022][TURN-0010][LLM RESPONSE] tokens=~35 latency=10.38s reply='I remember. You feel different the moment we get close to th'
+[09:22:49.022][TURN-0010][FRONTEND SENT REPLY]
+[09:22:49.023][VAD START]
+[09:22:49.025][TURN-0011][VAD END] bytes=81920
+[09:22:49.025][TURN-0011][AUDIO RECEIVED] bytes=81920
+[09:22:49.025][TURN-0011][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:22:58.910][TURN-0011][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=200 latency=9.90s
+[09:22:58.910][TURN-0011][STT RESULT] transcript='dui' latency=9.90s
+[09:22:58.910][TURN-0011][LLM START] model=gemini-flash-lite-latest endpoint=streamGenerateContent
+[09:23:07.588][TURN-0011][GEMINI] kind=LLM model=gemini-flash-lite-latest endpoint=streamGenerateContent status=200 latency=8.67s
+[09:23:07.588][TURN-0011][LLM RESPONSE] tokens=~24 latency=8.67s reply='That is barely two. If you are trying to count how many hour'
+[09:23:07.597][TURN-0011][FRONTEND SENT REPLY]
+[09:23:07.598][VAD START]
+Batches:   0%|          | 0/1 [00:00<?, ?it/s][09:23:07.608][TURN-0012][VAD END] bytes=229376
+[09:23:07.608][TURN-0012][AUDIO RECEIVED] bytes=229376
+[09:23:07.608][TURN-0012][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:23:15.222][TURN-0012][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=200 latency=7.61s
+[09:23:15.222][TURN-0012][STT RESULT] transcript='Mini Tirupati is my favorite place in the whole world.' latency=7.61s
+[09:23:15.222][TURN-0012][LLM START] model=gemini-flash-lite-latest endpoint=streamGenerateContent
+[09:23:25.769][TURN-0012][GEMINI] kind=LLM model=gemini-flash-lite-latest endpoint=streamGenerateContent status=200 latency=10.55s
+[09:23:25.769][TURN-0012][LLM RESPONSE] tokens=~26 latency=10.55s reply='I know. Every time we get close, I can feel you stop fightin'
+[09:23:25.772][TURN-0012][FRONTEND SENT REPLY]
+[09:24:03.443][VAD START]
+[09:24:05.554][TURN-0013][VAD END] bytes=136532
+[09:24:05.554][TURN-0013][AUDIO RECEIVED] bytes=136532
+[09:24:05.554][TURN-0013][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:24:08.518][TURN-0013][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=200 latency=2.96s
+[09:24:08.518][TURN-0013][STT RESULT] transcript='తెలుగులో మాట్లాడు బ్లూయి.' latency=2.96s
+[09:24:08.519][TURN-0013][LLM START] model=gemini-flash-lite-latest endpoint=streamGenerateContent
+[09:24:15.624][TURN-0013][GEMINI] kind=LLM model=gemini-flash-lite-latest endpoint=streamGenerateContent status=200 latency=7.10s
+[09:24:15.624][TURN-0013][LLM RESPONSE] tokens=~9 latency=7.10s reply='సరే, అలాగే మాట్లాడతాను. నీకు ఏమనిపిస్తుందో చెప్పు, మనం ఎక్కడ'
+[09:24:15.627][TURN-0013][FRONTEND SENT REPLY]
+[09:24:27.521][VAD START]
+[09:24:31.462][TURN-0014][VAD END] bytes=251220
+[09:24:31.462][TURN-0014][AUDIO RECEIVED] bytes=251220
+[09:24:31.462][TURN-0014][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:24:34.013][TURN-0014][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=200 latency=2.55s
+[09:24:34.013][TURN-0014][STT RESULT] transcript='Jubilee Hills Minar Tirupati Temple na favorite place.' latency=2.55s
+[09:24:34.013][TURN-0014][LLM START] model=gemini-flash-lite-latest endpoint=streamGenerateContent
+[09:24:35.464][TURN-0014][GEMINI] kind=LLM model=gemini-flash-lite-latest endpoint=streamGenerateContent status=200 latency=1.45s
+Batches:   0%|          | 0/1 [00:00<?, ?it/s][09:24:35.464][TURN-0014][LLM RESPONSE] tokens=~14 latency=1.45s reply='అక్కడి ప్రశాంతత బాగుంటుంది, అందుకే నీకు అంత ఇష్టం. దారిలో ట్'
+[09:24:35.466][TURN-0014][FRONTEND SENT REPLY]
+[09:24:35.466][VAD START]
+[09:24:52.972][VAD START]
+[09:25:03.731][VAD START]
+[09:25:05.112][VAD START]
+[09:25:08.952][VAD START]
+[09:25:11.431][VAD START]
+[09:25:13.442][TURN-0015][VAD END] bytes=131072
+[09:25:13.442][TURN-0015][AUDIO RECEIVED] bytes=131072
+[09:25:13.442][TURN-0015][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:25:16.407][TURN-0015][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=200 latency=2.96s
+[09:25:16.407][TURN-0015][STT RESULT] transcript='Zero.' latency=2.96s
+[09:25:16.407][TURN-0015][LLM START] model=gemini-flash-lite-latest endpoint=streamGenerateContent
+Batches:   0%|          | 0/1 [00:00<?, ?it/s][09:25:17.485][TURN-0015][GEMINI] kind=LLM model=gemini-flash-lite-latest endpoint=streamGenerateContent status=200 latency=1.08s
+[09:25:17.488][TURN-0015][LLM RESPONSE] tokens=~10 latency=1.08s reply='ఏంటి సున్నా? దేని గురించి మాట్లాడుతున్నావు, ఏమీ మిగలలేదా లేక'
+[09:25:17.489][TURN-0015][FRONTEND SENT REPLY]
+[09:25:30.151][VAD START]
+[09:25:34.706][TURN-0016][VAD END] bytes=289452
+[09:25:34.706][TURN-0016][AUDIO RECEIVED] bytes=289452
+[09:25:34.706][TURN-0016][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:25:36.959][TURN-0016][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=200 latency=2.25s
+[09:25:36.959][TURN-0016][STT RESULT] transcript='Mujhe bahut bhook lag rahi hai, bura bhai.' latency=2.25s
+[09:25:36.960][TURN-0016][LLM START] model=gemini-flash-lite-latest endpoint=streamGenerateContent
+[09:25:45.988][TURN-0016][GEMINI] kind=LLM model=gemini-flash-lite-latest endpoint=streamGenerateContent status=200 latency=9.03s
+[09:25:45.989][TURN-0016][LLM RESPONSE] tokens=~28 latency=9.03s reply='पेट में इतनी आवाज़ें आ रही हैं कि डर लग रहा है कहीं तू मुझे ह'
+Batches:   0%|          | 0/1 [00:00<?, ?it/s][09:25:45.989][TURN-0016][FRONTEND SENT REPLY]
+[09:25:45.990][VAD START]
+[09:25:46.630][VAD START]
+[09:26:28.148][VAD START]
+[09:27:23.083][VAD START]
+[09:27:24.957][VAD START]
+[09:27:27.135][TURN-0017][VAD END] bytes=141996
+[09:27:27.135][TURN-0017][AUDIO RECEIVED] bytes=141996
+[09:27:27.135][TURN-0017][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:27:37.179][TURN-0017][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=200 latency=10.04s
+[09:27:37.180][TURN-0017][STT RESULT] transcript='Activate beast mode.' latency=10.04s
+[09:27:39.021][VAD START]
+[09:27:49.181][VAD START]
+[09:27:52.620][TURN-0018][VAD END] bytes=218452
+[09:27:52.621][TURN-0018][AUDIO RECEIVED] bytes=218452
+[09:27:52.621][TURN-0018][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:27:56.123][TURN-0018][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=200 latency=3.50s
+[09:27:56.123][TURN-0018][STT RESULT] transcript='Deactivate beast mode.' latency=3.50s
+[09:27:56.123][VAD START]
+[09:28:02.150][VAD START]
+[09:28:04.537][TURN-0019][VAD END] bytes=152916
+[09:28:04.537][TURN-0019][AUDIO RECEIVED] bytes=152916
+[09:28:04.537][TURN-0019][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:28:09.101][TURN-0019][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=200 latency=4.56s
+[09:28:09.101][TURN-0019][STT RESULT] transcript='Are you happy, Bluey?' latency=4.56s
+[09:28:09.101][TURN-0019][LLM START] model=gemini-flash-lite-latest endpoint=streamGenerateContent
+[09:28:18.063][TURN-0019][GEMINI] kind=LLM model=gemini-flash-lite-latest endpoint=streamGenerateContent status=200 latency=8.96s
+[09:28:18.067][TURN-0019][LLM RESPONSE] tokens=~22 latency=8.96s reply='I am right here with you, and the wind is perfect for flying'
+Batches:   0%|          | 0/1 [00:00<?, ?it/s][09:28:18.067][TURN-0019][FRONTEND SENT REPLY]
+[09:28:28.530][VAD START]
+[09:28:32.299][TURN-0020][VAD END] bytes=240300
+[09:28:32.299][TURN-0020][AUDIO RECEIVED] bytes=240300
+[09:28:32.299][TURN-0020][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:28:45.030][TURN-0020][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=200 latency=12.73s
+[09:28:45.030][TURN-0020][STT RESULT] transcript="Let's fly and reach the sky today." latency=12.73s
+[09:28:45.030][TURN-0020][LLM START] model=gemini-flash-lite-latest endpoint=streamGenerateContent
+[09:29:15.028][TURN-0020][GEMINI] kind=LLM model=gemini-flash-lite-latest endpoint=streamGenerateContent status=200 latency=30.00s
+[09:29:15.028][TURN-0020][LLM RESPONSE] tokens=~20 latency=30.00s reply="Let's go. The wind is calling and I'm ready to leave the gro"
+[09:29:15.028][TURN-0020][FRONTEND SENT REPLY]
+[09:29:15.028][VAD START]
+[09:29:53.960][VAD START]
+[09:29:56.116][TURN-0021][VAD END] bytes=136532
+[09:29:56.116][TURN-0021][AUDIO RECEIVED] bytes=136532
+[09:29:56.116][TURN-0021][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:30:00.725][TURN-0021][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=200 latency=4.61s
+[09:30:00.725][TURN-0021][STT RESULT] transcript='Do it. What you think?' latency=4.61s
+[09:30:00.725][TURN-0021][LLM START] model=gemini-flash-lite-latest endpoint=streamGenerateContent
+[09:30:01.744][TURN-0021][GEMINI] kind=LLM model=gemini-flash-lite-latest endpoint=streamGenerateContent status=200 latency=1.02s
+[09:30:01.747][TURN-0021][LLM RESPONSE] tokens=~22 latency=1.02s reply='I think we should chase the sun until the clouds feel like h'
+[09:30:01.748][TURN-0021][FRONTEND SENT REPLY]
+[09:30:21.361][VAD START]
+[09:30:23.401][TURN-0022][VAD END] bytes=131072
+[09:30:23.401][TURN-0022][AUDIO RECEIVED] bytes=131072
+[09:30:23.401][TURN-0022][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:30:37.265][TURN-0022][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=200 latency=13.86s
+[09:30:37.265][TURN-0022][STT RESULT] transcript='Tell me a joke, Bluey.' latency=13.86s
+[09:30:37.265][TURN-0022][LLM START] model=gemini-flash-lite-latest endpoint=streamGenerateContent
+[09:30:38.505][TURN-0022][GEMINI] kind=LLM model=gemini-flash-lite-latest endpoint=streamGenerateContent status=200 latency=1.24s
+[09:30:38.505][TURN-0022][LLM RESPONSE] tokens=~19 latency=1.24s reply='Why did the chicken cross the road? To get away from a drago'
+[09:30:38.507][TURN-0022][FRONTEND SENT REPLY]
+[09:30:38.507][VAD START]
+Batches:   0%|          | 0/1 [00:00<?, ?it/s][09:30:38.517][TURN-0023][VAD END] bytes=185684
+[09:30:38.517][TURN-0023][AUDIO RECEIVED] bytes=185684
+[09:30:38.517][TURN-0023][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:30:41.325][TURN-0023][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=200 latency=2.81s
+[09:30:41.325][TURN-0023][STT RESULT] transcript='Tell me a joke Blue.' latency=2.81s
+[09:30:41.326][TURN-0023][LLM START] model=gemini-flash-lite-latest endpoint=streamGenerateContent
+Batches:   0%|          | 0/1 [00:00<?, ?it/s][09:30:42.575][TURN-0023][GEMINI] kind=LLM model=gemini-flash-lite-latest endpoint=streamGenerateContent status=200 latency=1.25s
+[09:30:42.575][TURN-0023][LLM RESPONSE] tokens=~22 latency=1.25s reply='Why did the dragon refuse to eat the knight? Because he hear'
+[09:30:42.578][TURN-0023][FRONTEND SENT REPLY]
+[09:30:54.230][VAD START]
+[09:30:56.512][TURN-0024][VAD END] bytes=147456
+[09:30:56.512][TURN-0024][AUDIO RECEIVED] bytes=147456
+[09:30:56.512][TURN-0024][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:30:59.767][TURN-0024][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=200 latency=3.26s
+[09:30:59.767][TURN-0024][STT RESULT] transcript='What do you think about freedom?' latency=3.26s
+[09:30:59.767][TURN-0024][LLM START] model=gemini-flash-lite-latest endpoint=streamGenerateContent
+Batches:   0%|          | 0/1 [00:00<?, ?it/s][09:31:00.927][TURN-0024][GEMINI] kind=LLM model=gemini-flash-lite-latest endpoint=streamGenerateContent status=200 latency=1.16s
+[09:31:00.927][TURN-0024][LLM RESPONSE] tokens=~39 latency=1.16s reply='Freedom is the open sky without a rider to tell me which way'
+[09:31:00.928][TURN-0024][FRONTEND SENT REPLY]
+[09:31:00.929][VAD START]
+[09:31:21.892][VAD START]
+[09:31:24.350][TURN-0025][VAD END] bytes=158380
+[09:31:24.350][TURN-0025][AUDIO RECEIVED] bytes=158380
+[09:31:24.350][TURN-0025][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:31:36.430][TURN-0025][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=200 latency=12.08s
+[09:31:36.430][TURN-0025][STT RESULT] transcript='Tell me about Bruce Lee.' latency=12.08s
+[09:31:36.430][TURN-0025][LLM START] model=gemini-flash-lite-latest endpoint=streamGenerateContent
+[09:31:38.205][TURN-0025][GEMINI] kind=LLM model=gemini-flash-lite-latest endpoint=streamGenerateContent status=200 latency=1.78s
+[09:31:38.205][TURN-0025][LLM RESPONSE] tokens=~41 latency=1.78s reply='He was like a storm trapped in a human form, fast as a whip '
+[09:31:38.207][TURN-0025][FRONTEND SENT REPLY]
+[09:31:56.122][VAD START]
+[09:31:59.525][TURN-0026][VAD END] bytes=202068
+[09:31:59.525][TURN-0026][AUDIO RECEIVED] bytes=202068
+[09:31:59.525][TURN-0026][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:32:02.061][TURN-0026][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=200 latency=2.53s
+[09:32:02.061][TURN-0026][STT RESULT] transcript='Do you think he is the greatest fighter of the all time?' latency=2.53s
+[09:32:02.062][TURN-0026][LLM START] model=gemini-flash-lite-latest endpoint=streamGenerateContent
+Batches:   0%|          | 0/1 [00:00<?, ?it/s][09:32:06.175][TURN-0026][GEMINI] kind=LLM model=gemini-flash-lite-latest endpoint=streamGenerateContent status=200 latency=4.11s
+[09:32:06.175][TURN-0026][LLM RESPONSE] tokens=~40 latency=4.11s reply='He moved with a flow that made gravity look like a suggestio'
+[09:32:06.177][TURN-0026][FRONTEND SENT REPLY]
+[09:32:21.201][VAD START]
+[09:32:24.540][TURN-0027][VAD END] bytes=212992
+[09:32:24.540][TURN-0027][AUDIO RECEIVED] bytes=212992
+[09:32:24.540][TURN-0027][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:32:28.486][TURN-0027][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=200 latency=3.95s
+[09:32:28.487][TURN-0027][STT RESULT] transcript='To me, he is my greatest inspiration.' latency=3.95s
+[09:32:28.488][TURN-0027][LLM START] model=gemini-flash-lite-latest endpoint=streamGenerateContent
+[09:32:46.442][TURN-0027][GEMINI] kind=LLM model=gemini-flash-lite-latest endpoint=streamGenerateContent status=200 latency=17.95s
+[09:32:46.442][TURN-0027][LLM RESPONSE] tokens=~38 latency=17.95s reply="He knew that a fight isn't just about strength, but about ho"
+Batches:   0%|          | 0/1 [00:00<?, ?it/s][09:32:46.447][TURN-0027][FRONTEND SENT REPLY]
+[09:32:46.448][VAD START]
+[09:32:46.449][VAD START]
+[09:33:09.033][VAD START]
+[09:33:10.520][VAD START]
+[09:33:12.892][TURN-0028][VAD END] bytes=152916
+[09:33:12.892][TURN-0028][AUDIO RECEIVED] bytes=152916
+[09:33:12.892][TURN-0028][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:33:16.015][TURN-0028][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=200 latency=3.12s
+[09:33:16.015][TURN-0028][STT RESULT] transcript='Okay.' latency=3.12s
+[09:33:16.015][TURN-0028][LLM START] model=gemini-flash-lite-latest endpoint=streamGenerateContent
+[09:33:16.942][TURN-0028][GEMINI] kind=LLM model=gemini-flash-lite-latest endpoint=streamGenerateContent status=200 latency=0.93s
+[09:33:16.942][TURN-0028][LLM RESPONSE] tokens=~6 latency=0.93s reply='Ready when you are. Where to?'
+[09:33:16.944][TURN-0028][FRONTEND SENT REPLY]
+[09:33:16.946][VAD START]
+Batches:   0%|          | 0/1 [00:00<?, ?it/s][09:33:16.950][TURN-0029][VAD END] bytes=92844
+[09:33:16.950][TURN-0029][AUDIO RECEIVED] bytes=92844
+[09:33:16.950][TURN-0029][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:33:19.475][TURN-0029][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=200 latency=2.52s
+[09:33:19.475][TURN-0029][STT RESULT] transcript='yeda clap' latency=2.52s
+[09:33:19.475][TURN-0029][LLM START] model=gemini-flash-lite-latest endpoint=streamGenerateContent
+[09:33:20.656][TURN-0029][GEMINI] kind=LLM model=gemini-flash-lite-latest endpoint=streamGenerateContent status=200 latency=1.18s
+[09:33:20.657][TURN-0029][LLM RESPONSE] tokens=~8 latency=1.18s reply='Jubilee Hills ki velthunnamu kada, akkade chuddam pad.'
+Batches:   0%|          | 0/1 [00:00<?, ?it/s][09:33:20.659][TURN-0029][FRONTEND SENT REPLY]
+[09:33:30.020][BOOT]
+[09:33:30.020][BOOT] env_file=D:\Bluye\backend\.env
+[09:33:30.021][BOOT] GOOGLE_API_KEY=AQ.Ab8RN...
+[09:33:30.021][BOOT] GEMINI_MODEL=gemini-flash-lite-latest
+[09:33:30.021][BOOT] HYBRID_STT_MODEL=gemini-flash-lite-latest
+[09:33:30.022][BOOT] TTS_BACKEND=edge
+[09:33:30.022][BOOT] MEMORY_EMBED_BACKEND=auto
+[09:33:30.023][BOOT] DATA_DIR=d:/Bluye/data
+[09:33:30.023][BOOT] STT_MODEL_SIZE=base
+[09:33:30.023][BOOT] STT_DEVICE=cpu
+[09:33:30.024][BOOT] STT_COMPUTE_TYPE=int8
+[09:33:30.024][INIT] FastAPI
+[09:33:30.025][INIT] Dashboard
+[09:33:30.025][INIT] WebSocket
+[09:33:30.355][FRONTEND CONNECTED] client_id=127.0.0.1:55882 ip=127.0.0.1 timestamp=09:33:30.355
+[09:33:37.681][VAD START]
+[09:33:45.236][INIT] GeminiAudioSTT startup=2.287s
+[09:33:45.247][TURN-0001][VAD END] bytes=278528
+[09:33:45.248][TURN-0001][AUDIO RECEIVED] bytes=278528
+[09:33:45.249][TURN-0001][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:33:47.729][TURN-0001][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=200 latency=2.48s
+[09:33:47.729][TURN-0001][STT RESULT] transcript='Map my way to Jubliee Hills, Miniteidi Temple from my home.' latency=2.48s
+[09:33:48.785][INIT] GeminiClient startup=0.048s
+[09:33:48.785][TURN-0001][LLM START] model=gemini-flash-lite-latest endpoint=streamGenerateContent
+[09:33:49.724][TURN-0001][GEMINI] kind=LLM model=gemini-flash-lite-latest endpoint=streamGenerateContent status=200 latency=0.94s
+[09:33:49.725][TURN-0001][LLM RESPONSE] tokens=~15 latency=0.94s reply='Attapur nunchi Jubilee Hills ki daari chusthunna. Akkada Min'
+[09:33:49.725][TURN-0001][FRONTEND SENT REPLY]
+[09:33:49.726][VAD START]
+[09:33:49.727][VAD END] result=cancel
+[09:33:50.058][TTS START] voice=en-US-AndrewNeural
+[09:33:51.340][VAD START]
+[09:33:51.699][TTS COMPLETE] bytes=47088 duration=1.64s
+[09:33:51.760][VAD END] result=cancel
+[09:34:05.332][VAD START]
+[09:34:07.881][TURN-0002][VAD END] bytes=163840
+[09:34:07.881][TURN-0002][AUDIO RECEIVED] bytes=163840
+[09:34:07.882][TURN-0002][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:34:22.891][TURN-0002][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=empty/429 latency=15.01s
+[09:34:22.891][TURN-0002][STT RESULT] transcript='' latency=15.01s
+[09:34:22.893][VAD START]
+[09:34:22.894][VAD END] result=cancel
+[09:34:22.894][VAD START]
+[09:34:22.895][VAD START]
+[09:34:22.895][VAD END] result=cancel
+[09:34:22.896][VAD END] result=cancel
+[09:34:31.755][VAD START]
+[09:34:32.815][VAD END] result=cancel
+[09:34:36.790][VAD START]
+[09:34:39.020][TURN-0003][VAD END] bytes=109228
+[09:34:39.021][TURN-0003][AUDIO RECEIVED] bytes=109228
+[09:34:39.021][TURN-0003][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:34:41.658][TURN-0003][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=200 latency=2.64s
+[09:34:41.659][TURN-0003][STT RESULT] transcript='Ok, take a look.' latency=2.64s
+[09:34:41.660][TURN-0003][LLM START] model=gemini-flash-lite-latest endpoint=streamGenerateContent
+[09:34:42.987][TURN-0003][GEMINI] kind=LLM model=gemini-flash-lite-latest endpoint=streamGenerateContent status=200 latency=1.33s
+[09:34:42.988][TURN-0003][LLM RESPONSE] tokens=~12 latency=1.33s reply='దారంతా చూశాను. అత్తాపూర్ నుండి జూబ్లీహిల్స్ వైపు బయలుదేరడాని'
+[09:34:42.991][TURN-0003][FRONTEND SENT REPLY]
+[09:34:42.996][TTS START] voice=te-IN-MohanNeural
+[09:34:46.478][TTS COMPLETE] bytes=46368 duration=3.48s
+[09:35:04.368][VAD START]
+[09:35:05.341][VAD END] result=cancel
+[09:35:06.771][VAD START]
+[09:35:10.961][TURN-0004][VAD END] bytes=185684
+[09:35:10.962][TURN-0004][AUDIO RECEIVED] bytes=185684
+[09:35:10.962][TURN-0004][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:35:24.188][TURN-0004][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=200 latency=13.23s
+[09:35:24.188][TURN-0004][STT RESULT] transcript='ओके बाय ब्रो।' latency=13.23s
+[09:35:24.197][TURN-0004][LLM START] model=gemini-flash-lite-latest endpoint=streamGenerateContent
+[09:35:26.049][TURN-0004][GEMINI] kind=LLM model=gemini-flash-lite-latest endpoint=streamGenerateContent status=200 latency=1.85s
+[09:35:26.051][TURN-0004][LLM RESPONSE] tokens=~8 latency=1.85s reply='अरे, इतनी जल्दी? ठीक है, फिर मिलते हैं।'
+[09:35:26.051][TURN-0004][FRONTEND SENT REPLY]
+[09:35:26.055][TTS START] voice=hi-IN-SwaraNeural
+[09:35:27.349][TTS COMPLETE] bytes=33408 duration=1.29s
+[09:35:34.181][VAD START]
+[09:35:35.121][VAD END] result=cancel
+[09:35:38.791][VAD START]
+[09:35:39.857][TURN-0005][VAD END] bytes=70996
+[09:35:39.858][TURN-0005][AUDIO RECEIVED] bytes=70996
+[09:35:39.858][TURN-0005][STT START] model=gemini-flash-lite-latest endpoint=generateContent
+[09:35:54.874][TURN-0005][GEMINI] kind=STT model=gemini-flash-lite-latest endpoint=generateContent status=empty/429 latency=15.02s
+[09:35:54.875][TURN-0005][STT RESULT] transcript='' latency=15.02s
+[09:36:24.844][VAD START]
+[09:36:25.774][VAD END] result=cancel
+[09:36:29.691][VAD START]

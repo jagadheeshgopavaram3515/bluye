@@ -34,7 +34,8 @@ from fastapi import WebSocket, WebSocketDisconnect
 
 from api import bridge, runtime, trace
 from api.dashboard import dashboard, speaking_emotion
-from bluye.navigation import NavigationSimulator
+from assistant.stt.recognizer import _has_real_speech
+from bluye.navigation import NAV_CLEAR_SIGNAL, NavigationSimulator
 
 navigation = NavigationSimulator(dashboard)
 
@@ -107,6 +108,8 @@ def _decode_pcm(data_b64: str, sample_rate: int):
 async def ws_chat(websocket: WebSocket) -> None:
     await websocket.accept()
     turn: str | None = None  # READ-ONLY trace: current voice turn id
+    pending_navigation_destination: str | None = None
+    pending_navigation_cancel = False
     owner_id = f"ws-{id(websocket)}"
     send_lock = asyncio.Lock()
 
@@ -119,14 +122,15 @@ async def ws_chat(websocket: WebSocket) -> None:
     async def send_navigation_guidance(text: str) -> None:
         """Push simulator speech through the existing browser /tts playback path.
 
-        Navigation updates happen outside normal Gemini turns. Claim a dashboard
-        turn before each delayed line so the existing audio_start/audio_end
-        messages retain their current avatar synchronization semantics.
+        Navigation updates happen outside normal Gemini turns. Always claim a
+        fresh NAV-* turn after the dashboard is idle so guidance never reuses or
+        preempts a conversation turn.
         """
         nonlocal turn
-        snap = dashboard.snapshot()
-        guidance_turn = turn if turn and snap.get("turn_id") == turn else None
-        if guidance_turn is None:
+        if text == NAV_CLEAR_SIGNAL:
+            await send_json({"type": "navigation_clear"})
+            return
+        while True:
             # A user turn wins over background guidance. Wait until its real
             # playback ends, then claim a fresh navigation-only turn.
             while dashboard.snapshot().get("turn_id") is not None:
@@ -138,17 +142,12 @@ async def ws_chat(websocket: WebSocket) -> None:
                 reply=text,
                 assistant_text=text,
             ) is None:
-                return
+                await asyncio.sleep(0.1)
+                continue
+            trace.log("NAV CLAIM", guidance_turn, guidance=text)
             dashboard.transition(guidance_turn, "thinking", "thinking")
             turn = guidance_turn
-        else:
-            dashboard.transition(
-                guidance_turn,
-                "thinking",
-                "thinking",
-                reply=text,
-                assistant_text=text,
-            )
+            break
         await send_json({
             "type": "navigation_guidance",
             "say": text,
@@ -199,6 +198,8 @@ async def ws_chat(websocket: WebSocket) -> None:
                 msg_turn = (msg.get("turn_id") or "").strip()
                 avatar_emotion = (msg.get("emotion") or "Talking").strip()
                 if msg_turn == turn and dashboard.transition(turn, "speaking", avatar_emotion) is not None:
+                    if turn.startswith("NAV-"):
+                        trace.log("NAV AUDIO START", turn)
                     trace.log("AUDIO ONPLAY", turn)
                     trace.log("TALKING START", turn)
                 continue
@@ -209,9 +210,27 @@ async def ws_chat(websocket: WebSocket) -> None:
                 # Actual browser playback ended/paused/failed → back to idle.
                 msg_turn = (msg.get("turn_id") or "").strip()
                 if msg_turn == turn and dashboard.transition(turn, "idle", "idle-default") is not None:
+                    if turn.startswith("NAV-"):
+                        trace.log("NAV AUDIO END", turn, reason=msg.get("reason", "ended"))
                     trace.log("AUDIO ONENDED", turn, reason=msg.get("reason", "ended"))
                     trace.log("IDLE", turn)
+                    nav_finished_arrival = (
+                        turn.startswith("NAV-")
+                        and dashboard.snapshot().get("navigation", {}).get("status") == "arrived"
+                    )
+                    if turn.startswith("NAV-"):
+                        trace.log("NAV RELEASE", turn, reason=msg.get("reason", "ended"))
                     turn = None
+                    if nav_finished_arrival:
+                        await navigation.complete_arrival(send_navigation_guidance)
+                    elif pending_navigation_cancel:
+                        pending_navigation_cancel = False
+                        pending_navigation_destination = None
+                        await navigation.cancel(send_navigation_guidance)
+                    elif pending_navigation_destination:
+                        destination = pending_navigation_destination
+                        pending_navigation_destination = None
+                        await navigation.start(destination, send_navigation_guidance)
                 continue
             if mtype == "avatar":
                 # frontend-driven avatar (e.g. the auto-start pickup line) — set
@@ -254,17 +273,25 @@ async def ws_chat(websocket: WebSocket) -> None:
                         audio = _decode_pcm(msg.get("data", ""), int(msg.get("sample_rate", 16000)))
                         trace.log("VAD END", turn, bytes=audio.nbytes)  # READ-ONLY
                         trace.log("AUDIO RECEIVED", turn, bytes=audio.nbytes)
-                        trace.log("STT START", turn, model=_STT_MODEL, endpoint="generateContent")
+                        has_real_speech = (
+                            not _cfg.STT_VAD_PREFILTER
+                            or await asyncio.to_thread(_has_real_speech, audio)
+                        )
+                        if not has_real_speech:
+                            trace.log("STT SKIP", turn, reason="vad_prefilter_no_speech")
+                        else:
+                            trace.log("STT START", turn, model=_STT_MODEL, endpoint="generateContent")
                         _t = time.perf_counter()
                         # STT is a blocking call — run it off the event loop so the
                         # WebSocket keepalive isn't starved (prevents mid-convo drops).
-                        text = await asyncio.to_thread(stt.transcribe, audio)
+                        text = await asyncio.to_thread(stt.transcribe, audio) if has_real_speech else None
                         _dt = time.perf_counter() - _t
-                        trace.record_latency("stt", _dt)
-                        trace.gemini("STT", _STT_MODEL, "generateContent",
-                                     "200" if text else "empty/429", _dt, turn)
-                        trace.log("STT RESULT", turn, transcript=repr((text or "")[:60]),
-                                  latency=f"{_dt:.2f}s")
+                        if has_real_speech:
+                            trace.record_latency("stt", _dt)
+                            trace.gemini("STT", _STT_MODEL, "generateContent",
+                                         "200" if text else "empty/429", _dt, turn)
+                            trace.log("STT RESULT", turn, transcript=repr((text or "")[:60]),
+                                      latency=f"{_dt:.2f}s")
                     except Exception as e:
                         trace.failure("STT", e, turn)
                         text = None
@@ -308,15 +335,17 @@ async def ws_chat(websocket: WebSocket) -> None:
                                            "turn_id": turn})
                 continue
 
-            # ---- mock navigation: deterministic state + direct TTS, no Gemini -
+            # ---- mock navigation: store start intent; Gemini/TTS still win ----
             nav_intent = bridge.detect_navigation_intent(user_text)
             if nav_intent:
                 if nav_intent["action"] == "stop":
-                    await navigation.cancel(send_navigation_guidance)
+                    pending_navigation_cancel = True
+                    pending_navigation_destination = None
+                    trace.log("NAV CANCEL PENDING", turn)
                 else:
-                    await navigation.start(nav_intent["destination"], send_navigation_guidance)
-                trace.mark_turn(True)
-                continue
+                    pending_navigation_destination = nav_intent["destination"]
+                    pending_navigation_cancel = False
+                    trace.log("NAV PENDING", turn, destination=pending_navigation_destination)
 
             # ---- beast mode: deterministic, no Gemini call --------------------
             cmd = bridge.detect_beast_command(user_text)
@@ -336,7 +365,7 @@ async def ws_chat(websocket: WebSocket) -> None:
                 continue
 
             # ---- music / maps: show those panels ONLY when asked in voice -----
-            ui = bridge.detect_ui_intent(user_text)
+            ui = {} if nav_intent else bridge.detect_ui_intent(user_text)
             if ui:
                 dashboard.set(**ui)
 

@@ -11,9 +11,12 @@ const PICKUP_LINE = "Hey, I'm here. Where are we headed?";
 // fixed thresholds work without any calibration/adaptation/gain.
 const VAD_START = 0.035; // begin an utterance above this RMS
 const VAD_STOP = 0.018; // below this = silence
-const VAD_SILENCE_MS = 800; // trailing silence that ends an utterance
-const VAD_MIN_MS = 400; // shortest utterance that counts as speech
+const VAD_SILENCE_MS = 300; // trailing silence before handing audio to STT
+const VAD_MIN_MS = 320; // shortest utterance that counts as speech
+const ECHO_COOLDOWN_MS = 350; // brief post-playback guard before listening resumes
 const VAD_PEAK_MIN = 0.08; // utterance must contain a real, loud speech peak
+
+type NavigationGuidance = { text: string; turnId: string };
 
 /**
  * VoiceController — makes the dashboard its OWN voice client (not just observer).
@@ -40,6 +43,7 @@ export default function VoiceController() {
   const playbackHeartbeatRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const cooldownRef = useRef(0);
   const micStarted = useRef(false);
+  const guidanceQueueRef = useRef<NavigationGuidance[]>([]);
   // Hold the audio graph in refs so it can NEVER be garbage-collected mid-session
   // (mirrors webtest.html's module-level vars; a GC'd ctx/proc kills the mic).
   const ctxRef = useRef<AudioContext | null>(null);
@@ -62,7 +66,9 @@ export default function VoiceController() {
           const m = JSON.parse(e.data);
           if (m.type !== "pong") console.log("[CLIENT] received type=" + m.type); // STAGE 12 (temp)
           if (m.type === "navigation_guidance" && m.say && m.turn_id) {
-            playNavigationGuidance(m.say, m.turn_id);
+            enqueueNavigationGuidance(m.say, m.turn_id);
+          } else if (m.type === "navigation_clear") {
+            clearNavigationGuidance();
           } else if (m.type === "done" && m.reply && m.turn_id === currentTurnRef.current) {
             console.log("[CLIENT] received assistant reply"); // STAGE 12 (temp)
             speak(m.reply, m.turn_id, m.avatar_emotion ?? "Talking");
@@ -139,20 +145,45 @@ export default function VoiceController() {
     speakingRef.current = false;
     busyRef.current = false;
     currentTurnRef.current = null;
+    flushNavigationGuidance();
+  }
+
+  function navigationCanSpeak(): boolean {
+    return !currentTurnRef.current && !speakingRef.current && !busyRef.current;
+  }
+
+  function enqueueNavigationGuidance(text: string, turnId: string) {
+    guidanceQueueRef.current.push({ text, turnId });
+    flushNavigationGuidance();
+  }
+
+  function clearNavigationGuidance() {
+    guidanceQueueRef.current = [];
+    const activeTurn = currentTurnRef.current;
+    if (activeTurn?.startsWith("NAV-")) {
+      audioRef.current?.pause();
+      releaseTurn(activeTurn);
+    }
+  }
+
+  function flushNavigationGuidance() {
+    if (!navigationCanSpeak()) {
+      return;
+    }
+    const next = guidanceQueueRef.current.shift();
+    if (!next) return;
+    playNavigationGuidance(next.text, next.turnId);
   }
 
   function playNavigationGuidance(text: string, turnId: string) {
-    const current = currentTurnRef.current;
-    if (current && current !== turnId) {
-      // The server also waits for dashboard idleness. This small client-side
-      // guard covers the final milliseconds of a browser audio.onended event.
-      window.setTimeout(() => playNavigationGuidance(text, turnId), 100);
+    if (!navigationCanSpeak()) {
+      guidanceQueueRef.current.unshift({ text, turnId });
       return;
     }
     currentTurnRef.current = turnId;
     busyRef.current = true;
     playbackStartedRef.current = false;
-    speak(text, turnId, "Talking");
+    void speak(text, turnId, "Talking");
   }
 
   // ---- TTS playback (Bluye's real voice) ----
@@ -188,12 +219,12 @@ export default function VoiceController() {
         );
       };
       a.onended = () => {
-        cooldownRef.current = performance.now() + 700; // let echo die
+        cooldownRef.current = performance.now() + ECHO_COOLDOWN_MS; // let echo die
         wsSend({ type: "audio_end", turn_id: turnId, reason: "ended" });
         releaseTurn(turnId);
       };
       a.onpause = () => {
-        cooldownRef.current = performance.now() + 700;
+        cooldownRef.current = performance.now() + ECHO_COOLDOWN_MS;
         if (playbackStartedRef.current && currentTurnRef.current === turnId) {
           wsSend({ type: "audio_end", turn_id: turnId, reason: "paused" });
           releaseTurn(turnId);

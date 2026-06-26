@@ -29,6 +29,7 @@ import time
 from typing import Any
 
 from api import bridge
+from api import trace
 from bluye.navigation import IDLE_NAVIGATION
 
 _GREETING_RE = re.compile(r"^\s*(hey|hi|hello|welcome back|there you are|good to see)\b", re.I)
@@ -54,6 +55,7 @@ class DashboardState:
         self._subs: set["asyncio.Queue[dict]"] = set()
         self._owners: dict[str, str] = {}  # turn_id -> websocket owner id
         self._playback_heartbeat: dict[str, float] = {}
+        self._turn_started_at: dict[str, float] = {}
 
     def snapshot(self) -> dict:
         with self._lock:
@@ -93,6 +95,7 @@ class DashboardState:
             if current is not None or state != "idle":
                 return None
             self._owners[turn_id] = owner_id
+            self._turn_started_at[turn_id] = time.monotonic()
             self._data.update({
                 "turn_id": turn_id,
                 "state": "listening",
@@ -130,6 +133,7 @@ class DashboardState:
                 self._data["turn_id"] = None
                 self._owners.pop(turn_id, None)
                 self._playback_heartbeat.pop(turn_id, None)
+                self._turn_started_at.pop(turn_id, None)
             self._revision += 1
             self._data["state_revision"] = self._revision
             snap = dict(self._data)
@@ -151,20 +155,51 @@ class DashboardState:
                 return
         self.transition(turn_id, "idle", "idle-default")
 
+    def release_nav_turn(self, reason: str) -> str | None:
+        """Release a stuck NAV-* turn without touching normal conversation turns."""
+        with self._lock:
+            turn_id = self._data.get("turn_id")
+            if not isinstance(turn_id, str) or not turn_id.startswith("NAV-"):
+                return None
+        if self.transition(turn_id, "idle", "idle-default") is None:
+            return None
+        trace.log("NAV RELEASE", turn_id, reason=reason)
+        return turn_id
+
     async def run_watchdog(self, interval: float = 3.0) -> None:
         """Recover playback only when its heartbeat has actually stopped."""
         # Listening and thinking are never time-reset: STT/LLM/TTS generation can
         # legitimately take tens of seconds. Only playback with a missing client
         # heartbeat is recoverable by time; socket disconnects recover immediately.
         playback_timeout = 15.0
+        nav_thinking_timeout = 6.0
         while True:
             await asyncio.sleep(interval)
             with self._lock:
                 st = self._data["state"]
                 turn_id = self._data.get("turn_id")
                 heartbeat = self._playback_heartbeat.get(turn_id or "", 0.0)
-            if st == "speaking" and turn_id and heartbeat and time.monotonic() - heartbeat > playback_timeout:
-                self.transition(turn_id, "idle", "idle-default")
+                started_at = self._turn_started_at.get(turn_id or "", 0.0)
+                nav_status = self._data.get("navigation", {}).get("status")
+            if not isinstance(turn_id, str) or not turn_id.startswith("NAV-"):
+                if st == "speaking" and turn_id and heartbeat and time.monotonic() - heartbeat > playback_timeout:
+                    self.transition(turn_id, "idle", "idle-default")
+                continue
+            now = time.monotonic()
+            if st == "speaking" and heartbeat and now - heartbeat > playback_timeout:
+                released = self.release_nav_turn("playback_timeout")
+                if released:
+                    trace.log("NAV TIMEOUT RELEASE", released, state=st)
+                continue
+            if st == "thinking" and started_at and now - started_at > nav_thinking_timeout:
+                released = self.release_nav_turn("thinking_timeout")
+                if released:
+                    trace.log("NAV TIMEOUT RELEASE", released, state=st)
+                continue
+            if nav_status == "arrived":
+                released = self.release_nav_turn("arrived")
+                if released:
+                    trace.log("NAV TIMEOUT RELEASE", released, state=st, navigation_status=nav_status)
 
     def subscribe(self) -> "asyncio.Queue[dict]":
         q: "asyncio.Queue[dict]" = asyncio.Queue(maxsize=32)

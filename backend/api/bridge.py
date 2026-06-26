@@ -64,6 +64,14 @@ _NAV_STOP = re.compile(
     r"(?:नेविगेशन बंद करो|मैप बंद करो|रूट बंद करो)",
     re.I,
 )
+_NAV_STOP_EXTRA = re.compile(
+    r"\b(?:stop|exit|close|cancel|hide|end)\s+(?:the\s+)?(?:navigation|nav|maps?|route|directions?)\b|"
+    r"\b(?:stop showing|close|hide)\s+(?:the\s+)?maps?\b|"
+    r"\b(?:navigation|nav|maps?|route|directions?)\s+(?:off|stop|exit|close|cancel|hide|end)\b|"
+    r"(?:\u0c28\u0c3e\u0c35\u0c3f\u0c17\u0c47\u0c37\u0c28\u0c4d \u0c06\u0c2a\u0c41|\u0c2e\u0c4d\u0c2f\u0c3e\u0c2a\u0c4d \u0c2e\u0c42\u0c38\u0c3f\u0c35\u0c47\u0c2f\u0c3f|\u0c2e\u0c4d\u0c2f\u0c3e\u0c2a\u0c4d \u0c06\u0c2a\u0c41|\u0c30\u0c42\u0c1f\u0c4d \u0c06\u0c2a\u0c41|\u0c26\u0c3e\u0c30\u0c3f \u0c06\u0c2a\u0c41)|"
+    r"(?:\u0928\u0947\u0935\u093f\u0917\u0947\u0936\u0928 \u092c\u0902\u0926 \u0915\u0930\u094b|\u0928\u0948\u0935\u093f\u0917\u0947\u0936\u0928 \u092c\u0902\u0926 \u0915\u0930\u094b|\u092e\u0948\u092a \u092c\u0902\u0926 \u0915\u0930\u094b|\u0930\u0942\u091f \u092c\u0902\u0926 \u0915\u0930\u094b|\u0930\u093e\u0938\u094d\u0924\u093e \u092c\u0902\u0926 \u0915\u0930\u094b)",
+    re.I,
+)
 _NAV_START_PATTERNS = (
     re.compile(r"\b(?:navigate|route)\s+to\s+(?P<destination>.+)$", re.I),
     re.compile(r"\btake\s+me\s+to\s+(?P<destination>.+)$", re.I),
@@ -98,7 +106,7 @@ def detect_navigation_intent(message: str) -> dict | None:
     text = (message or "").strip()
     if not text:
         return None
-    if _NAV_STOP.search(text):
+    if _NAV_STOP.search(text) or _NAV_STOP_EXTRA.search(text):
         return {"action": "stop"}
     for pattern in _NAV_START_PATTERNS:
         match = pattern.search(text)

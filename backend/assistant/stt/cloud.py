@@ -88,7 +88,10 @@ class GeminiAudioSTT:
             contents=[
                 self._types.Part.from_bytes(data=wav, mime_type="audio/wav"),
                 "Transcribe this audio verbatim in its original language "
-                "(English, Hindi, Telugu, or a mix). Output ONLY the transcript "
+                "(English, Hindi, Telugu, or a mix). If there is no clearly "
+                "intelligible human speech, output an empty string; never infer "
+                "words from silence, room noise, music, or background sounds. "
+                "Output ONLY the transcript "
                 "text — no quotes, labels, or commentary.",
             ],
         )

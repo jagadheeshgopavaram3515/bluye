@@ -13,6 +13,7 @@ from typing import Any
 from api import trace
 
 GuidanceCallback = Callable[[str], Awaitable[None]]
+NAV_CLEAR_SIGNAL = "__BLUYE_NAV_CLEAR__"
 
 IDLE_NAVIGATION = {
     "status": "idle",
@@ -42,6 +43,8 @@ class NavigationSimulator:
         self._sleep = sleep
         self._task: asyncio.Task | None = None
         self._guidance: GuidanceCallback | None = None
+        self._generation = 0
+        self._arrival_done: asyncio.Event | None = None
 
     @property
     def running(self) -> bool:
@@ -49,6 +52,9 @@ class NavigationSimulator:
 
     async def start(self, destination: str, guidance: GuidanceCallback) -> None:
         await self._cancel_task()
+        self._generation += 1
+        generation = self._generation
+        self._arrival_done = asyncio.Event()
         destination = (destination or "Mini Tirupati").strip() or "Mini Tirupati"
         self._guidance = guidance
         self._publish(
@@ -64,18 +70,40 @@ class NavigationSimulator:
             current_segment="",
         )
         trace.log("NAV START", destination=destination)
-        await self._guide(f"Starting navigation to {destination}.")
-        self._task = asyncio.create_task(self._run(destination), name="mock-navigation")
+        await self._guide(f"Starting navigation to {destination}.", generation)
+        if generation != self._generation:
+            return
+        self._task = asyncio.create_task(self._run(destination, generation), name="mock-navigation")
 
-    async def cancel(self, guidance: GuidanceCallback) -> None:
+    async def cancel(self, guidance: GuidanceCallback | None = None) -> None:
+        self._generation += 1
         await self._cancel_task()
-        current = self._dashboard.snapshot().get("navigation", {})
         self._dashboard.set(
             nav_active=False,
-            navigation={**IDLE_NAVIGATION, **current, "status": "cancelled"},
+            navigation={**IDLE_NAVIGATION, "status": "cancelled"},
         )
+        if self._arrival_done is not None:
+            self._arrival_done.set()
         trace.log("NAV CANCELLED")
-        await self._safe_guidance(guidance, "Navigation cancelled.")
+        if guidance is not None:
+            await self._safe_guidance(guidance, NAV_CLEAR_SIGNAL)
+        self._guidance = None
+
+    async def complete_arrival(self, guidance: GuidanceCallback | None = None) -> None:
+        """Hide the map after the arrival line has finished playing."""
+        current = self._dashboard.snapshot().get("navigation", {})
+        if current.get("status") != "arrived":
+            return
+        self._dashboard.set(
+            nav_active=False,
+            navigation={**IDLE_NAVIGATION, "status": "arrived"},
+        )
+        if self._arrival_done is not None:
+            self._arrival_done.set()
+        trace.log("NAV ARRIVAL CLEANUP")
+        if guidance is not None:
+            await self._safe_guidance(guidance, NAV_CLEAR_SIGNAL)
+        self._guidance = None
 
     async def wait(self) -> None:
         """Wait for the active simulation; primarily useful for verification."""
@@ -83,11 +111,13 @@ class NavigationSimulator:
         if task is not None:
             await task
 
-    async def _run(self, destination: str) -> None:
+    async def _run(self, destination: str, generation: int) -> None:
         this_task = asyncio.current_task()
         try:
             for delay, segment, progress, next_turn, distance, road, remaining, eta in _STAGES:
                 await self._sleep(delay)
+                if generation != self._generation:
+                    return
                 display_segment = destination if progress == 100 else segment
                 self._publish(
                     True,
@@ -102,14 +132,16 @@ class NavigationSimulator:
                     current_segment=display_segment,
                 )
                 trace.log("NAV UPDATE", segment=display_segment, progress=progress)
-                if progress == 35:
-                    await self._guide("Continue straight.")
-                elif progress == 70:
-                    await self._guide("Turn left in 300 meters.")
+                if progress == 70:
+                    await self._guide("Turn left in 300 meters.", generation)
+                elif progress == 100:
+                    await self._guide("Almost there. Destination is just ahead.", generation)
 
             await self._sleep(5)
+            if generation != self._generation:
+                return
             self._publish(
-                False,
+                True,
                 status="arrived",
                 destination=destination,
                 next_turn="Arrived",
@@ -121,12 +153,25 @@ class NavigationSimulator:
                 current_segment=destination,
             )
             trace.log("NAV ARRIVED")
-            await self._guide(f"We have arrived at {destination}.")
+            await self._guide(
+                f"We've arrived at {destination}. One of Hyderabad's landmarks. Enjoy the visit.",
+                generation,
+            )
+            if generation != self._generation:
+                return
+            try:
+                arrival_done = self._arrival_done
+                if arrival_done is not None:
+                    await asyncio.wait_for(arrival_done.wait(), timeout=30.0)
+            except asyncio.TimeoutError:
+                await self.complete_arrival(None)
         except asyncio.CancelledError:
             raise
         finally:
             if self._task is this_task:
                 self._task = None
+            if generation == self._generation:
+                self._guidance = None
 
     def _publish(self, active: bool, **navigation: Any) -> None:
         self._dashboard.set(
@@ -134,8 +179,8 @@ class NavigationSimulator:
             navigation={**IDLE_NAVIGATION, **navigation},
         )
 
-    async def _guide(self, text: str) -> None:
-        if self._guidance is not None:
+    async def _guide(self, text: str, generation: int) -> None:
+        if generation == self._generation and self._guidance is not None:
             await self._safe_guidance(self._guidance, text)
 
     @staticmethod

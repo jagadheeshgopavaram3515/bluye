@@ -17,7 +17,6 @@ import BackendStatus from "@/components/BackendStatus";
 export default function Page() {
   const [s, setS] = useState<DashboardState>(DEFAULT_STATE);
   const [scale, setScale] = useState(1);
-  const [navOverride, setNavOverride] = useState<boolean | null>(null);
 
   // Real-time state via WS /ws/dashboard (REST recovery on reconnect). Partial
   // snapshots are merged over telemetry so speed/fuel/etc. keep their values.
@@ -26,18 +25,8 @@ export default function Page() {
     []
   );
 
-  // Test toggle: press "n" to show/hide the navigation panel without a backend.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() === "n") setNavOverride((v) => (v === null ? true : !v));
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
-  // Navigation is shown ONLY when maps/nav is requested (backend nav_active),
-  // unless manually toggled with the "n" key for testing.
-  const showNav = navOverride ?? !!s.nav_active;
+  // Navigation is shown ONLY when maps/nav is requested by the backend.
+  const showNav = !!s.nav_active;
 
   // Fit the fixed 1280x720 stage into the actual viewport (1:1 on the Pi).
   useEffect(() => {
