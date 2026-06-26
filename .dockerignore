@@ -2,6 +2,9 @@
 **/__pycache__/
 **/*.pyc
 **/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+**/*.egg-info/
 
 # Secrets — never bake into the image
 backend/.env
@@ -11,11 +14,30 @@ backend/.env
 data/memory_store/*
 data/cache/*
 data/logs/*
+data/tmp/*
 !data/**/.gitkeep
 
 # Dev-only
 .vscode/
+.idea/
 .git/
 docs/
-frontend/        # served separately (Chromium kiosk), not part of the backend image
+frontend/
+dashboard/node_modules/
+dashboard/.next/
+dashboard/out/
+dashboard/.turbo/
+node_modules/
+.next/
+.venv/
+venv/
+env/
+ENV/
+dist/
+build/
 *.log
+*.tmp
+*.temp
+*.bak
+*.swp
+Thumbs.db

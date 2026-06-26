@@ -1,0 +1,49 @@
+# Docker/backend API dependencies.
+#
+# Keep backend/requirements-assistant.txt untouched for desktop development.
+# This CPU-safe set intentionally skips sentence-transformers/torch so Docker
+# builds do not download multi-GB CUDA/NVIDIA wheels. The container sets
+# MEMORY_EMBED_BACKEND=hash, using Bluye's existing offline fallback.
+
+# --- LLM ---
+google-genai>=0.3.0
+
+# --- STT (faster-whisper) ---
+faster-whisper>=1.0.0
+
+# --- Audio I/O + VAD ---
+sounddevice>=0.4.6
+webrtcvad>=2.0.10
+miniaudio>=1.59
+webrtc-audio-processing>=0.1.3; platform_system != "Windows"
+numpy>=1.24
+
+# --- TTS ---
+edge-tts>=6.1.0
+pygame>=2.5.0
+
+# --- Realtime info / commands ---
+requests>=2.31
+google-search-results>=2.4.2
+python-dateutil>=2.8
+pywhatkit>=5.4
+
+# --- Real-time knowledge layer ---
+duckduckgo-search>=5.0
+trafilatura>=1.6
+readability-lxml>=0.8
+beautifulsoup4>=4.12
+lxml>=4.9
+
+# --- Config / system ---
+python-dotenv>=1.0.0
+psutil>=5.9
+
+# --- API surface ---
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9
+
+# --- Desktop Tools layer import support ---
+# Browser binaries are not pre-downloaded during image build.
+playwright>=1.40

@@ -4,6 +4,8 @@ services:
     build:
       context: ..                       # repo root = D:\Bluye
       dockerfile: docker/Dockerfile
+      args:
+        BAKE_MEMORY_MODEL: "false"
     image: bluye-backend
     container_name: bluye-backend
     restart: unless-stopped             # pairs with the in-app HealthMonitor
@@ -12,6 +14,9 @@ services:
     environment:
       DATA_DIR: /app/data               # memory_store / cache / logs land here
       DEMO_MODE: "true"                 # headless by default; see audio notes below
+      MEMORY_EMBED_BACKEND: hash
+      BLUYE_API_HOST: 0.0.0.0
+      BLUYE_API_PORT: "8080"
     volumes:
       - ../data:/app/data               # persist Bluye's brain + logs across restarts
       - ../backend/models:/app/backend/models:ro
@@ -20,4 +25,10 @@ services:
     #   - "/dev/snd:/dev/snd"
     # group_add: ["audio"]
     ports:
-      - "8765:8765"                     # reserved for the future WebSocket bridge
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s

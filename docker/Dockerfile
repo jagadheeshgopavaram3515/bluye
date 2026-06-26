@@ -1,59 +1,55 @@
-# Bluye backend image — proven Jarvis V2 engine, rebranded.
+# Bluye backend API image.
 # Build context = repo root (D:\Bluye). Build:
 #   docker build -f docker/Dockerfile -t bluye-backend .
 #
-# Targets x86_64 by default; for Raspberry Pi 5 build with:
+# For Raspberry Pi 5:
 #   docker buildx build --platform linux/arm64 -f docker/Dockerfile -t bluye-backend .
 FROM python:3.11-slim
 
-# System libs needed by audio (sounddevice/PortAudio), lxml, and Playwright deps.
+# System libs needed by audio, lxml, ffmpeg, healthcheck curl, and Playwright deps.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libportaudio2 libsndfile1 ffmpeg \
         libxml2 libxslt1.1 \
         ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Build toolchain: webrtcvad and webrtc-audio-processing ship as source-only
-# sdists and must be compiled at install time (C/C++ + SWIG bindings), so the
-# slim base needs a compiler + headers before pip runs.
+# Build toolchain for source wheels such as webrtcvad and webrtc-audio-processing.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential gcc g++ make swig python3-dev \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-# Install Python deps first for layer caching.
-COPY backend/requirements-assistant.txt /app/requirements-assistant.txt
-RUN pip install --no-cache-dir -r /app/requirements-assistant.txt
+# Docker-specific dependencies keep desktop requirements untouched while avoiding
+# sentence-transformers -> torch -> CUDA/NVIDIA downloads.
+COPY backend/requirements-docker.txt /app/requirements-docker.txt
+RUN pip install --no-cache-dir -r /app/requirements-docker.txt
 
-# Pre-bake the local memory-embedding model (all-MiniLM-L6-v2, ~90 MB) into the
-# image so the container never downloads it at runtime — required for offline /
-# Raspberry Pi use. Memory embeddings are local-only; Gemini is conversation-only.
-RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('all-MiniLM-L6-v2')"
+# Optional model baking for deployments that explicitly want semantic memory
+# embeddings inside the image. Off by default so normal Docker builds stay
+# CPU-safe and do not pre-download AI models.
+ARG BAKE_MEMORY_MODEL=false
+RUN if [ "$BAKE_MEMORY_MODEL" = "true" ]; then \
+        pip install --no-cache-dir "sentence-transformers>=2.2" && \
+        python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('all-MiniLM-L6-v2')"; \
+    fi
 
-# Tcl/Tk runtime libs: main.py imports `tkinter` at module load (even headless
-# DEMO_MODE), so the bundled _tkinter must be able to dlopen libtk/libtcl.
-# Kept in its own layer after pip so the expensive compile/install stays cached.
+# Tcl/Tk runtime libs: some desktop modules import tkinter at module load.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libtk8.6 libtcl8.6 \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy the backend (engine + placeholders + model).
+# Copy the backend after dependency install for better layer caching.
 COPY backend/ /app/backend/
 
-# Runtime state lives on a mounted volume (see docker-compose.yml).
 ENV PYTHONUNBUFFERED=1 \
     PYTHONPATH=/app/backend \
     DATA_DIR=/app/data \
-    DEMO_MODE=true
+    DEMO_MODE=true \
+    MEMORY_EMBED_BACKEND=hash \
+    BLUYE_API_HOST=0.0.0.0 \
+    BLUYE_API_PORT=8080
 
-# DEMO_MODE=true runs headless (no mic) — flip to false + pass an audio device
-# (and a display) for the full voice stack. See docs/DOCKER.md.
 WORKDIR /app/backend
-
-# The default command is the UNCHANGED voice/CLI engine. The additive FastAPI
-# surface (avatar frontend) is a SEPARATE process on port 8080 — start it by
-# overriding the command, e.g.:
-#   docker compose run --rm -p 8080:8080 bluye-backend python api_server.py
 EXPOSE 8080
-CMD ["python", "main.py"]
+CMD ["python", "api_server.py"]
