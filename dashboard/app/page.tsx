@@ -16,6 +16,10 @@ import BackendStatus from "@/components/BackendStatus";
 
 export default function Page() {
   const [s, setS] = useState<DashboardState>(DEFAULT_STATE);
+  const [localPlayback, setLocalPlayback] = useState<{
+    state: "speaking" | "idle";
+    emotion?: string;
+  } | null>(null);
   const [scale, setScale] = useState(1);
 
   // Real-time state via WS /ws/dashboard (REST recovery on reconnect). Partial
@@ -27,6 +31,17 @@ export default function Page() {
 
   // Navigation is shown ONLY when maps/nav is requested by the backend.
   const showNav = !!s.nav_active;
+
+  // The local audio element knows the exact frame playback starts. Use that
+  // signal for the avatar, then hand control back once the pushed backend state
+  // catches up. This removes visible listening lag without changing lifecycle
+  // ownership or the backend/dashboard broadcaster.
+  useEffect(() => {
+    if (localPlayback?.state === s.state) setLocalPlayback(null);
+  }, [s.state, localPlayback]);
+
+  const avatarState = localPlayback?.state ?? s.state;
+  const avatarEmotion = localPlayback?.emotion ?? s.emotion;
 
   // Fit the fixed 1280x720 stage into the actual viewport (1:1 on the Pi).
   useEffect(() => {
@@ -43,7 +58,7 @@ export default function Page() {
         style={{ width: 1280, height: 720, transform: `scale(${scale})` }}
       >
         {/* ---- background video (full screen, no bars) ---- */}
-        <BluyeAvatar state={s.state} emotion={s.emotion} mode={String(s.mode)} />
+        <BluyeAvatar state={avatarState} emotion={avatarEmotion} mode={String(s.mode)} />
 
         {/* ---- edge vignette: darkens panel zones, keeps avatar bright. No blur. ---- */}
         <div
@@ -133,7 +148,9 @@ export default function Page() {
         <BackendStatus state={s.state} mode={String(s.mode)} />
 
         {/* dashboard's own voice client (mic + auto-start pickup line) */}
-        <VoiceController />
+        <VoiceController
+          onPlaybackState={(state, emotion) => setLocalPlayback({ state, emotion })}
+        />
       </div>
     </main>
   );

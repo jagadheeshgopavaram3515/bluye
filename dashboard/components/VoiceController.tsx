@@ -31,7 +31,11 @@ type NavigationGuidance = { text: string; turnId: string };
  * required and pre-granted mic so it starts with zero taps. In a normal browser
  * a single tap anywhere unlocks audio/mic.
  */
-export default function VoiceController() {
+export default function VoiceController({
+  onPlaybackState,
+}: {
+  onPlaybackState?: (state: "speaking" | "idle", emotion?: string) => void;
+}) {
   const [needTap, setNeedTap] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -211,6 +215,11 @@ export default function VoiceController() {
         if (playbackStartedRef.current) return;
         playbackStartedRef.current = true;
         speakingRef.current = true;
+        // Drive the sibling avatar immediately from the browser's real audio
+        // event. The backend notification below remains authoritative, but its
+        // chat -> backend -> dashboard socket round trip must not leave the old
+        // listening clip visible after speech is already audible.
+        onPlaybackState?.("speaking", emotion);
         wsSend({ type: "audio_start", turn_id: turnId, emotion });
         clearPlaybackHeartbeat();
         playbackHeartbeatRef.current = setInterval(
@@ -220,17 +229,20 @@ export default function VoiceController() {
       };
       a.onended = () => {
         cooldownRef.current = performance.now() + ECHO_COOLDOWN_MS; // let echo die
+        onPlaybackState?.("idle");
         wsSend({ type: "audio_end", turn_id: turnId, reason: "ended" });
         releaseTurn(turnId);
       };
       a.onpause = () => {
         cooldownRef.current = performance.now() + ECHO_COOLDOWN_MS;
         if (playbackStartedRef.current && currentTurnRef.current === turnId) {
+          onPlaybackState?.("idle");
           wsSend({ type: "audio_end", turn_id: turnId, reason: "paused" });
           releaseTurn(turnId);
         }
       };
       a.onerror = () => {
+        onPlaybackState?.("idle");
         wsSend({ type: "audio_end", turn_id: turnId, reason: "playback_error" });
         releaseTurn(turnId);
       };
