@@ -89,13 +89,14 @@ export default function StatusBar({
   const [time, setTime] = useState("07:45 PM");
 
   useEffect(() => {
+    const formatter = new Intl.DateTimeFormat("en-IN", {
+      timeZone: "Asia/Kolkata",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
+    });
     const fmt = () => {
-      const d = new Date();
-      let h = d.getHours();
-      const m = d.getMinutes();
-      const ap = h >= 12 ? "PM" : "AM";
-      h = h % 12 || 12;
-      setTime(`${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")} ${ap}`);
+      setTime(formatter.format(new Date()).toUpperCase());
     };
     fmt();
     const id = setInterval(fmt, 1000);

@@ -56,6 +56,9 @@ export default function BluyeAvatar({
 }) {
   const refs = useRef<Record<string, HTMLVideoElement | null>>({});
   const [active, setActive] = useState<string>("startup");
+  const [composited, setComposited] = useState<Set<string>>(
+    () => new Set(["idle", "startup"]),
+  );
   const [startupComplete, setStartupComplete] = useState(false);
   const activeRef = useRef("startup");
   const startupStarted = useRef(false);
@@ -72,6 +75,15 @@ export default function BluyeAvatar({
 
   // ---- crossfade primitive: play `clip`, fade it in, pause the previous ----
   function playClip(clip: string) {
+    // Make the incoming layer compositable before fading it in. Outgoing layers
+    // stay visible until their opacity transition finishes, then are removed
+    // from Chromium's compositor with visibility:hidden.
+    setComposited((current) => {
+      if (current.has(clip)) return current;
+      const next = new Set(current);
+      next.add(clip);
+      return next;
+    });
     const v = refs.current[clip];
     if (v) {
       try {
@@ -89,10 +101,18 @@ export default function BluyeAvatar({
       window.setTimeout(() => {
         if (activeRef.current !== prev) {
           try {
-            refs.current[prev]?.pause();
+            const outgoing = refs.current[prev];
+            outgoing?.pause();
+            if (outgoing) outgoing.currentTime = 0;
           } catch {
             /* noop */
           }
+          setComposited((current) => {
+            if (!current.has(prev)) return current;
+            const next = new Set(current);
+            next.delete(prev);
+            return next;
+          });
         }
       }, 420); // after the crossfade
     }
@@ -251,6 +271,7 @@ export default function BluyeAvatar({
       {Object.keys(CLIP_FILE).map((clip) => {
         const isIdle = clip === "idle";
         const visible = isIdle || active === clip;
+        const isComposited = isIdle || composited.has(clip);
         return (
           <video
             key={clip}
@@ -269,9 +290,10 @@ export default function BluyeAvatar({
                     if (activeRef.current === clip) oneShotEnd.current?.();
                   }
             }
-            className="absolute inset-0 h-full w-full object-cover gpu"
+            className="absolute inset-0 h-full w-full object-cover"
             style={{
               opacity: visible ? 1 : 0,
+              visibility: isComposited ? "visible" : "hidden",
               transition: "opacity 320ms ease",
               zIndex: isIdle ? 0 : active === clip ? 20 : 10,
             }}

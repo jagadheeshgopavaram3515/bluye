@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import os
 import queue
+import re
 import threading
 
 from assistant import config
@@ -38,6 +39,11 @@ from assistant.memory.vector_index import VectorIndex
 from assistant.memory.working import WorkingMemory
 
 log = get("memory.engine")
+
+_PERSONAL_CONTEXT_RE = re.compile(
+    r"\b(?:about me|my profile|what do i|where do i|who am i|do you remember|"
+    r"remember when|remember that|last time|earlier i|my favorite|my favourite|"
+    r"my goal|my project|my routine|my habit|my interest|my location)\b", re.I)
 
 
 def _p(name: str) -> str:
@@ -232,16 +238,22 @@ class MemoryEngine:
         """Assemble a relevance-ranked, budget-limited memory context block."""
         budget = max_chars or config.MEMORY_CONTEXT_MAX_CHARS
         blocks: list[str] = []
+        personal_context = recall or bool(_PERSONAL_CONTEXT_RE.search(query or ""))
 
-        # Relationship (cheap, grounding, always first).
-        rel = self.relationship.render()
+        # Relationship continuity stays present, while detailed old milestones
+        # are recall-only so one anecdote cannot hijack unrelated conversation.
+        rel = self.relationship.render(include_milestones=personal_context)
         if rel:
             blocks.append("Relationship:\n" + rel)
 
-        # User profile.
-        prof = self.profile.render()
-        if prof:
-            blocks.append("About the user:\n" + prof)
+        # A full profile dump on every casual turn makes one old place or food
+        # preference dominate unrelated replies. Pull it only for an explicitly
+        # personal/recall-oriented question; semantic recall below still supplies
+        # relevant facts naturally on ordinary turns.
+        if personal_context:
+            prof = self.profile.render()
+            if prof:
+                blocks.append("About the user:\n" + prof)
 
         # Active / mentioned projects.
         mentioned = self.projects.find_mentioned(query)
@@ -270,11 +282,14 @@ class MemoryEngine:
             except Exception:
                 log.debug("semantic retrieval failed", exc_info=True)
 
-        # Recent important episodes even if not semantically matched (continuity).
-        recents = self.episodic.recent(limit=3, min_importance=6)
-        if recents:
-            blocks.append("Recent milestones:\n" +
-                          "\n".join(self.episodic.render(e) for e in recents))
+        # Explicit recall may widen to recent milestones. Normal conversation
+        # uses relevance-ranked semantic hits instead of replaying the same last
+        # three episodes regardless of the current subject.
+        if personal_context:
+            recents = self.episodic.recent(limit=3, min_importance=6)
+            if recents:
+                blocks.append("Recent milestones:\n" +
+                              "\n".join(self.episodic.render(e) for e in recents))
 
         # Emotional pattern (kept short, non-clinical).
         emo = self.emotional.render()

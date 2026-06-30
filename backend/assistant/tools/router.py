@@ -152,12 +152,8 @@ class _Selector:
             return self._client
         with self._lock:
             if self._client is None:
-                try:
-                    from google import genai
-                    self._client = genai.Client(api_key=config.GOOGLE_API_KEY)
-                except Exception as e:
-                    log.warning("[TOOLS] selection client unavailable: %s", e)
-                    self._client = None
+                from assistant.llm.gemini_keys import GEMINI_API_CLIENT
+                self._client = GEMINI_API_CLIENT
         return self._client
 
     # ---- tool selection ----

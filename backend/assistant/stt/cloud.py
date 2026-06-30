@@ -59,7 +59,8 @@ class GeminiAudioSTT:
 
     def __init__(self):
         from google import genai
-        self._client = genai.Client(api_key=config.GOOGLE_API_KEY)
+        from assistant.llm.gemini_keys import GEMINI_API_CLIENT
+        self._client = GEMINI_API_CLIENT
         try:
             from google.genai import types
             self._types = types

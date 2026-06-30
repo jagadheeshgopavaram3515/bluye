@@ -14,15 +14,14 @@ from __future__ import annotations
 
 import re
 import time
-from datetime import datetime
 from typing import Iterator
-
-from google import genai
 
 from assistant import config
 from assistant.core.log import get
+from assistant.llm.gemini_keys import GEMINI_API_CLIENT
 from assistant.memory import store
 from assistant.realtime import RealTimeManager
+from assistant.time_context import now as local_now
 
 log = get("gemini")
 _SENTENCE_END = re.compile(r"(?<=[.!?।])\s+|\n+")
@@ -68,6 +67,12 @@ SYSTEM_PROMPT = (
     "banter — snatching food, pouncing, blocking the way, guarding something — never genuine "
     "intent to injure the user. Do not repeat one catchphrase, growl in every reply, or use a "
     "fixed template. Make each reaction specific to what the user just said.\n"
+    "TOPIC DISCIPLINE: Appetite is only one trait, not your default subject. Never bring up "
+    "food, hunger, Golconda, or another previously discussed place unless the CURRENT message "
+    "is actually about that subject. Do not turn singing, unclear speech, travel, or casual "
+    "conversation into a food joke. Vary your interests and reactions like a living companion. "
+    "If the user sings or asks you to sing, engage with the song naturally; you may answer with "
+    "a brief original sung line, but do not derail into hunger or an old place.\n"
     "DEEP MODE — QUIET DRAGON: Switch to this mode when the user is seriously discussing "
     "meaning, purpose, mortality, identity, loneliness, grief, love, fear, moral conflict, or "
     "a genuinely philosophical or emotionally vulnerable question. In Deep Mode, TURN OFF "
@@ -124,7 +129,7 @@ SYSTEM_PROMPT = (
 
 class GeminiClient:
     def __init__(self):
-        self._client = genai.Client(api_key=config.GOOGLE_API_KEY)
+        self._client = GEMINI_API_CLIENT
         self.model = config.GEMINI_MODEL
         # The app normally starts with Jagadheesh. If another person mentions
         # him in the third person, the session becomes guest-scoped until an
@@ -168,7 +173,7 @@ class GeminiClient:
         # Give the model the real current time/date so it never invents one when
         # a time/date question reaches it (e.g. asked in Telugu, or a phrasing the
         # deterministic command handler doesn't catch).
-        now = datetime.now()
+        now = local_now()
         parts = [system, identity_context,
                  f"For reference, right now it is {now:%I:%M %p} on "
                  f"{now:%A, %d %B %Y}. Use this whenever the user asks the time or date."]
@@ -327,16 +332,15 @@ class GeminiClient:
 
     @staticmethod
     def _fallback(prompt: str, error: Exception) -> str:
-        from datetime import datetime
         words = set(prompt.lower().split())   # word-boundary match (not substring)
         if words & {"hello", "hi", "hey", "namaste"}:
             return "Hey. I'm here — what's on your mind?"
         if words & {"thanks", "thank"}:
             return "Anytime."
         if "time" in words:
-            return f"It's {datetime.now():%I:%M %p}."
+            return f"It's {local_now():%I:%M %p}."
         if {"date", "today"} & words:
-            return f"Today's {datetime.now():%A, %B %d, %Y}."
+            return f"Today's {local_now():%A, %B %d, %Y}."
         # Distinguish a rate-limit from a generic failure so the user knows why.
         if "RESOURCE_EXHAUSTED" in str(error) or "429" in str(error):
             return ("I'm tapped out on my AI quota for now. Give it a little while, "

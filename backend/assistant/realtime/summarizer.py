@@ -43,8 +43,8 @@ class NewsSummarizer:
 
     def _ensure_client(self):
         if self._client is None:
-            from google import genai
-            self._client = genai.Client(api_key=config.GOOGLE_API_KEY)
+            from assistant.llm.gemini_keys import GEMINI_API_CLIENT
+            self._client = GEMINI_API_CLIENT
         return self._client
 
     def summarize(self, query: str, blocks: list[str]) -> str:

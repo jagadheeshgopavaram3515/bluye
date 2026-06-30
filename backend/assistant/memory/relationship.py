@@ -40,13 +40,13 @@ class RelationshipMemory:
     def stats(self) -> dict:
         return self._store.load()
 
-    def render(self) -> str:
+    def render(self, include_milestones: bool = True) -> str:
         d = self._store.load()
         first = d.get("first_seen") or now_ts()
         parts = [f"You've known the user since {iso(first)[:10]} "
                  f"({human_age(first)}), across {d.get('total_turns', 0)} exchanges."]
         ms = d.get("milestones", [])
-        if ms:
+        if include_milestones and ms:
             recent = ms[-3:]
             parts.append("Milestones: " + "; ".join(
                 f"{m['summary']} ({human_age(m['ts'])})" for m in recent))

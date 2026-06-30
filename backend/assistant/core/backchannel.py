@@ -75,14 +75,13 @@ class _BackchannelLLM:
     """
 
     def __init__(self):
-        from google import genai
-        self._genai = genai
+        from assistant.llm.gemini_keys import GEMINI_API_CLIENT
         try:
             from google.genai import types
             self._types = types
         except Exception:
             self._types = None
-        self._client = genai.Client(api_key=config.GOOGLE_API_KEY)
+        self._client = GEMINI_API_CLIENT
         self.model = config.BACKCHANNEL_MODEL
 
     def listen_sound(self, partial_text: str, hint: str) -> str:

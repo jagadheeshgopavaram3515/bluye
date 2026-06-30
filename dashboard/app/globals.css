@@ -47,13 +47,6 @@ body {
   color: #6f86ad;
 }
 
-/* GPU hint for the avatar video element. */
-.gpu {
-  transform: translateZ(0);
-  will-change: transform;
-  backface-visibility: hidden;
-}
-
 /* Backend status dot heartbeat. */
 @keyframes pulse {
   0%, 100% { opacity: 1; }

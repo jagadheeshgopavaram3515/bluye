@@ -28,10 +28,19 @@ GEMINI_MODEL = _get("GEMINI_MODEL", "gemini-2.5-flash")
 GEMINI_FALLBACK_MODELS = [m.strip() for m in _get(
     "GEMINI_FALLBACK_MODELS", "gemini-2.5-flash-lite,gemini-flash-lite-latest"
 ).split(",") if m.strip()]
+# Support up to 7 rotating Gemini API keys.
+GEMINI_API_KEYS = [
+    _get(f"GEMINI_API_KEY_{i}") for i in range(1, 8)
+]
+if not any(GEMINI_API_KEYS) and GOOGLE_API_KEY:
+    GEMINI_API_KEYS = [GOOGLE_API_KEY]
+GEMINI_KEY_COOLDOWN_S = float(_get("GEMINI_KEY_COOLDOWN_S", "60"))
 ASSISTANT_NAME = _get("ASSISTANT_NAME", "Bluey")
 # The one person Bluey treats as its bonded companion.  A shared microphone is
 # not proof of identity: other people can talk through the same input channel.
 PRIMARY_COMPANION_NAME = _get("PRIMARY_COMPANION_NAME", "Jagadheesh")
+# Spoken clock/date context is independent of the container host timezone.
+ASSISTANT_TIMEZONE = _get("ASSISTANT_TIMEZONE", "Asia/Kolkata")
 # Seconds to back off after a 429 before falling through to the next model.
 GEMINI_RATE_LIMIT_DELAY = float(_get("GEMINI_RATE_LIMIT_DELAY", "0.5"))
 # Max number of recent history messages included in the Gemini prompt.

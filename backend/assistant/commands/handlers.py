@@ -20,6 +20,7 @@ from assistant.core.events import Bus
 from assistant.core.log import get
 from assistant.llm import realtime
 from assistant.reminders.scheduler import ReminderStore
+from assistant.time_context import now as local_now
 
 log = get("commands")
 
@@ -83,11 +84,11 @@ def handle(text: str, bus: Bus, reminders: ReminderStore) -> bool:
         return True
 
     if _TIME_INTENT.search(t):
-        bus.speak("The time is " + datetime.now().strftime("%I:%M %p"))
+        bus.speak("The time is " + local_now().strftime("%I:%M %p"))
         return True
 
     if _DATE_INTENT.search(t):
-        bus.speak("Today is " + datetime.now().strftime("%A, %B %d, %Y"))
+        bus.speak("Today is " + local_now().strftime("%A, %B %d, %Y"))
         return True
 
     if any(w in t for w in ("quit", "exit", "goodbye", "bye")):

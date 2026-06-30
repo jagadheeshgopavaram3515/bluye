@@ -1,0 +1,22 @@
+services:
+  bluye-mobile:
+    build:
+      context: .
+    working_dir: /app
+    command: npm run start:docker
+    ports:
+      - "8081:8081"
+      - "19000:19000"
+      - "19001:19001"
+      - "19002:19002"
+    environment:
+      EXPO_NO_TELEMETRY: "1"
+      EXPO_DEVTOOLS_LISTEN_ADDRESS: "0.0.0.0"
+      CHOKIDAR_USEPOLLING: "true"
+      WATCHPACK_POLLING: "true"
+      REACT_NATIVE_PACKAGER_HOSTNAME: "${BLUYE_MOBILE_HOST_IP:-localhost}"
+    volumes:
+      - .:/app
+      - /app/node_modules
+    stdin_open: true
+    tty: true

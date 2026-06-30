@@ -8,6 +8,8 @@
 
 # Secrets — never bake into the image
 backend/.env
+dashboard/.env.local
+dashboard/.env*.local
 **/.env
 
 # Runtime state — provided by a mounted volume, not the image
@@ -27,6 +29,7 @@ dashboard/node_modules/
 dashboard/.next/
 dashboard/out/
 dashboard/.turbo/
+dashboard/tsconfig.tsbuildinfo
 node_modules/
 .next/
 .venv/
