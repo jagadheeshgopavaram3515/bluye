@@ -4,17 +4,18 @@ import { Alert, Linking, Pressable, RefreshControl, StyleSheet, Text, View } fro
 import { COLORS } from '../app/theme';
 import ScreenContainer from '../components/ScreenContainer';
 import StatusCard from '../components/StatusCard';
-import usePolling from '../hooks/usePolling';
-import { getDashboardState, getDashboardUrl, getHealth } from '../services/api';
+import useDashboardState from '../hooks/useDashboardState';
+import useHealth from '../hooks/useHealth';
+import { getDashboardUrl } from '../services/api';
 
 export default function HomeScreen({ settings }) {
   const [manualRefresh, setManualRefresh] = useState(false);
-  const health = usePolling(() => getHealth(settings), 5000, [settings]);
-  const dashboard = usePolling(() => getDashboardState(settings), 5000, [settings]);
+  const health = useHealth(settings);
+  const dashboard = useDashboardState(settings, 5000);
 
-  const backendOnline = Boolean(health.data) && !health.error;
-  const dashboardOnline = Boolean(dashboard.data) && !dashboard.error;
-  const dockerOnline = backendOnline && dashboardOnline;
+  const backendOnline = health.online;
+  const dashboardOnline = dashboard.online;
+  const dockerRunning = backendOnline && dashboardOnline;
 
   async function refreshAll() {
     setManualRefresh(true);
@@ -38,16 +39,22 @@ export default function HomeScreen({ settings }) {
       <Text style={styles.hero}>🐉 Bluye</Text>
       <Text style={styles.subtitle}>Simple status monitor</Text>
 
-      <StatusCard title="Backend Status" online={backendOnline} note={health.error ? 'Backend unreachable' : null} />
-      <StatusCard title="Dashboard Status" online={dashboardOnline} note={dashboard.error ? 'Dashboard state unreachable' : null} />
-      <StatusCard title="Docker Status" online={dockerOnline} note="Based on backend and dashboard services" />
+      <StatusCard title="Backend Status" online={backendOnline} note={health.error ? 'Unable to connect.' : null} />
+      <StatusCard title="Dashboard Status" online={dashboardOnline} note={dashboard.error ? 'Unable to connect.' : null} />
+      <StatusCard
+        title="Docker Status"
+        online={dockerRunning}
+        onlineText="Running"
+        offlineText="Unknown"
+        note="Based on backend and dashboard service responses"
+      />
 
       <View style={styles.actions}>
         <Pressable style={styles.primaryButton} onPress={openDashboard}>
           <Text style={styles.primaryText}>Open Dashboard</Text>
         </Pressable>
         <Pressable style={styles.secondaryButton} onPress={refreshAll}>
-          <Text style={styles.secondaryText}>Refresh Status</Text>
+          <Text style={styles.secondaryText}>Refresh</Text>
         </Pressable>
       </View>
 

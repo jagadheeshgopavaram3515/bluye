@@ -2,12 +2,18 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import { COLORS } from '../app/theme';
 
-export default function StatusCard({ title, online, note }) {
+export default function StatusCard({
+  title,
+  online,
+  note,
+  onlineText = 'Online',
+  offlineText = 'Offline',
+}) {
   return (
     <View style={styles.card}>
       <Text style={styles.title}>{title}</Text>
       <Text style={[styles.status, { color: online ? COLORS.online : COLORS.offline }]}>
-        {online ? '🟢 Online' : '🔴 Offline'}
+        {online ? `🟢 ${onlineText}` : `🔴 ${offlineText}`}
       </Text>
       {note ? <Text style={styles.note}>{note}</Text> : null}
     </View>

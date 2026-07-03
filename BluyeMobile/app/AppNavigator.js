@@ -4,6 +4,8 @@ import { Text } from 'react-native';
 
 import HomeScreen from '../screens/HomeScreen';
 import DashboardScreen from '../screens/DashboardScreen';
+import SystemScreen from '../screens/SystemScreen';
+import LogsScreen from '../screens/LogsScreen';
 import SettingsScreen from '../screens/SettingsScreen';
 import { COLORS } from './theme';
 
@@ -24,6 +26,8 @@ const theme = {
 const icons = {
   Home: '🏠',
   Dashboard: '📊',
+  System: '🖥️',
+  Logs: '📜',
   Settings: '⚙️',
 };
 
@@ -49,6 +53,12 @@ export default function AppNavigator({ settings }) {
         </Tab.Screen>
         <Tab.Screen name="Dashboard">
           {() => <DashboardScreen settings={settings.value} />}
+        </Tab.Screen>
+        <Tab.Screen name="System">
+          {() => <SystemScreen settings={settings.value} />}
+        </Tab.Screen>
+        <Tab.Screen name="Logs">
+          {() => <LogsScreen settings={settings.value} />}
         </Tab.Screen>
         <Tab.Screen name="Settings">
           {() => <SettingsScreen settings={settings} />}

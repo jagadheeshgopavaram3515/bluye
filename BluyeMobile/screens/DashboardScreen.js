@@ -3,15 +3,10 @@ import { StyleSheet, Text, View } from 'react-native';
 import { COLORS } from '../app/theme';
 import InfoRow from '../components/InfoRow';
 import ScreenContainer from '../components/ScreenContainer';
-import usePolling from '../hooks/usePolling';
-import { getDashboardState } from '../services/api';
+import useDashboardState from '../hooks/useDashboardState';
 
 export default function DashboardScreen({ settings }) {
-  const { data, error, loading } = usePolling(
-    () => getDashboardState(settings),
-    2000,
-    [settings],
-  );
+  const { data, error, loading } = useDashboardState(settings, 2000);
   const navigation = data?.navigation || {};
 
   return (
@@ -24,7 +19,7 @@ export default function DashboardScreen({ settings }) {
       </View>
 
       {loading ? <Text style={styles.loading}>Loading dashboard state…</Text> : null}
-      {error ? <Text style={styles.error}>🔴 Backend Offline</Text> : null}
+      {error ? <Text style={styles.error}>Unable to connect.</Text> : null}
 
       <View style={styles.stateCard}>
         <Text style={styles.state}>{data?.state || 'idle'}</Text>
@@ -34,16 +29,18 @@ export default function DashboardScreen({ settings }) {
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Conversation</Text>
         <InfoRow label="Emotion" value={data?.emotion} />
-        <InfoRow label="Assistant" value={data?.assistant_text} />
         <InfoRow label="User" value={data?.user_text} />
-        <InfoRow label="Navigation active" value={data?.nav_active} />
+        <InfoRow label="Bluye" value={data?.assistant_text} />
       </View>
 
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Navigation</Text>
+        <InfoRow label="Status" value={data?.nav_active ?? false} />
         <InfoRow label="Destination" value={navigation.destination} />
-        <InfoRow label="ETA" value={navigation.eta} />
         <InfoRow label="Progress" value={`${navigation.progress ?? 0}%`} />
+        <InfoRow label="ETA" value={navigation.eta} />
+        <InfoRow label="Remaining" value={navigation.remaining} />
+        <InfoRow label="Current segment" value={navigation.current_segment} />
         <View style={styles.track}>
           <View style={[styles.progress, { width: `${Math.min(100, Math.max(0, navigation.progress || 0))}%` }]} />
         </View>

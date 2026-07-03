@@ -179,6 +179,141 @@ export function pollDashboardState(
   };
 }
 
+// ---- mobile GPS (Phase 4A: live map) ----------------------------------------
+/**
+ * Latest phone GPS fix as returned by GET /api/mobile/location. `connected` goes
+ * false when the backend has not seen a frame for its stale window (~10s), or
+ * when the backend itself is unreachable. All numeric fields are null until the
+ * first fix arrives.
+ */
+export type MobileLocation = {
+  connected: boolean;
+  latitude: number | null;
+  longitude: number | null;
+  speed: number | null;
+  heading: number | null;
+  accuracy: number | null;
+  last_update: number | null; // server epoch seconds
+};
+
+export const MOBILE_LOCATION_PATH = "/api/mobile/location";
+
+const DISCONNECTED_LOCATION: MobileLocation = {
+  connected: false,
+  latitude: null,
+  longitude: null,
+  speed: null,
+  heading: null,
+  accuracy: null,
+  last_update: null,
+};
+
+/**
+ * Poll the phone's live GPS every intervalMs (default 1s per Phase 4A). Returns
+ * a stop() function. If the backend is unreachable we report a disconnected fix
+ * so the UI shows "Waiting for phone GPS..." instead of crashing. No routing,
+ * no map logic here — this only delivers the latest fix.
+ */
+export function pollMobileLocation(
+  onUpdate: (loc: MobileLocation) => void,
+  opts?: { intervalMs?: number; base?: string }
+): () => void {
+  const interval = opts?.intervalMs ?? 1000;
+  const url = (opts?.base ?? API_BASE) + MOBILE_LOCATION_PATH;
+  let stopped = false;
+
+  async function loop() {
+    while (!stopped) {
+      try {
+        const res = await fetch(url, { cache: "no-store" });
+        if (!res.ok) throw new Error(String(res.status));
+        const data = (await res.json()) as MobileLocation;
+        if (!stopped) onUpdate({ ...DISCONNECTED_LOCATION, ...data });
+      } catch {
+        if (!stopped) onUpdate(DISCONNECTED_LOCATION); // backend down → waiting
+      }
+      await new Promise((r) => setTimeout(r, interval));
+    }
+  }
+  loop();
+  return () => {
+    stopped = true;
+  };
+}
+
+// ---- navigation route (Phase 4B: real route engine) -------------------------
+/**
+ * Active route as returned by GET /api/navigation/route. `active` is false when
+ * no route is set (or the backend is unreachable). Polyline is [lat, lon] pairs
+ * ready for Leaflet; bbox is [[south, west], [north, east]] for fitBounds.
+ */
+export type NavigationRoute = {
+  active: boolean;
+  destination: string;
+  destination_lat: number | null;
+  destination_lon: number | null;
+  distance: string; // remaining distance, human ("8.4 km")
+  distance_m: number | null;
+  duration: string; // total trip time, human ("16 min")
+  eta: string; // arrival clock time ("3:45 PM")
+  next_instruction: string;
+  progress: number; // 0..100
+  polyline: [number, number][];
+  bbox: [[number, number], [number, number]] | null;
+  steps?: { instruction: string; distance: number; duration: number; name: string }[];
+  last_update: number | null;
+};
+
+export const NAVIGATION_ROUTE_PATH = "/api/navigation/route";
+
+const INACTIVE_ROUTE: NavigationRoute = {
+  active: false,
+  destination: "",
+  destination_lat: null,
+  destination_lon: null,
+  distance: "",
+  distance_m: null,
+  duration: "",
+  eta: "",
+  next_instruction: "",
+  progress: 0,
+  polyline: [],
+  bbox: null,
+  last_update: null,
+};
+
+/**
+ * Poll the active navigation route every intervalMs (default 1s per Phase 4B).
+ * Returns a stop() function. On any failure it reports an inactive route so the
+ * map simply shows no line (never crashes). No routing logic lives here.
+ */
+export function pollNavigationRoute(
+  onUpdate: (route: NavigationRoute) => void,
+  opts?: { intervalMs?: number; base?: string }
+): () => void {
+  const interval = opts?.intervalMs ?? 1000;
+  const url = (opts?.base ?? API_BASE) + NAVIGATION_ROUTE_PATH;
+  let stopped = false;
+
+  async function loop() {
+    while (!stopped) {
+      try {
+        const res = await fetch(url, { cache: "no-store" });
+        if (!res.ok) throw new Error(String(res.status));
+        const data = (await res.json()) as NavigationRoute;
+        if (!stopped) onUpdate({ ...INACTIVE_ROUTE, ...data });
+      } catch {
+        if (!stopped) onUpdate(INACTIVE_ROUTE); // backend down → no route
+      }
+      await new Promise((r) => setTimeout(r, interval));
+    }
+  }
+  loop();
+  return () => {
+    stopped = true;
+  };
+}
+
 // ---- realtime: WS /ws/dashboard (primary) + REST recovery -------------------
 /**
  * Connect to the backend's real-time state feed. The backend PUSHES a snapshot

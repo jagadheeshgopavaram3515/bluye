@@ -3,7 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { COLORS } from '../app/theme';
 
 export default function InfoRow({ label, value }) {
-  const displayValue = value === true ? 'Yes' : value === false ? 'No' : value;
+  const displayValue = value === true ? 'true' : value === false ? 'false' : value;
 
   return (
     <View style={styles.row}>

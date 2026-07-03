@@ -28,7 +28,9 @@ from pydantic import BaseModel, Field
 
 from api import bridge, runtime, trace
 from api.dashboard import dashboard
+from api.mobile_gps import mobile_gps, ws_mobile
 from api.websocket import ws_chat
+from navigation.route_manager import route_manager
 
 _HERE = os.path.dirname(__file__)
 
@@ -95,6 +97,7 @@ def create_app() -> FastAPI:
         trace.init("FastAPI")
         trace.init("Dashboard")
         trace.init("WebSocket")
+        trace.init("MobileGPS")
         asyncio.create_task(dashboard.run_watchdog())
 
     @app.on_event("shutdown")
@@ -194,10 +197,24 @@ def create_app() -> FastAPI:
         """Current dashboard snapshot (reconnect recovery; WS is primary)."""
         return dashboard.snapshot()
 
+    @app.get("/api/mobile/location")
+    def mobile_location():
+        """Latest phone GPS fix. `connected` is False after 10s of no updates."""
+        return mobile_gps.snapshot()
+
+    @app.get("/api/navigation/route")
+    def navigation_route():
+        """Active real route (Phase 4B): polyline, ETA, remaining distance, next
+        instruction — computed live against the phone's latest GPS fix. `active`
+        is False when no route is set. The ORS key is never exposed here."""
+        return route_manager.snapshot()
+
     # Streaming voice/chat WebSocket (desktop-speed sentence streaming + audio STT).
     app.add_api_websocket_route("/ws/chat", ws_chat)
     # Passive real-time state feed for the avatar dashboard.
     app.add_api_websocket_route("/ws/dashboard", ws_dashboard)
+    # Phone GPS provider → Pi navigation brain (receive-only location bridge).
+    app.add_api_websocket_route("/ws/mobile", ws_mobile)
 
     return app
 

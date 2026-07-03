@@ -36,6 +36,7 @@ from api import bridge, runtime, trace
 from api.dashboard import dashboard, speaking_emotion
 from assistant.stt.recognizer import _has_real_speech
 from bluye.navigation import NAV_CLEAR_SIGNAL, NavigationSimulator
+from navigation.route_manager import route_manager
 
 navigation = NavigationSimulator(dashboard)
 
@@ -342,10 +343,18 @@ async def ws_chat(websocket: WebSocket) -> None:
                     pending_navigation_cancel = True
                     pending_navigation_destination = None
                     trace.log("NAV CANCEL PENDING", turn)
+                    # Phase 4B: drop the real route immediately (map clears).
+                    route_manager.stop()
                 else:
                     pending_navigation_destination = nav_intent["destination"]
                     pending_navigation_cancel = False
                     trace.log("NAV PENDING", turn, destination=pending_navigation_destination)
+                    # Phase 4B: compute the REAL route now (in the background) so
+                    # the live map has a polyline by the time Bluye finishes the
+                    # spoken line. Independent of the mock panel simulator.
+                    asyncio.create_task(
+                        route_manager.start(pending_navigation_destination)
+                    )
 
             # ---- beast mode: deterministic, no Gemini call --------------------
             cmd = bridge.detect_beast_command(user_text)

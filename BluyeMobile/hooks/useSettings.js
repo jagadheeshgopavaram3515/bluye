@@ -1,13 +1,6 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useEffect, useState } from 'react';
 
-const STORAGE_KEY = '@bluye_mobile_settings';
-
-export const DEFAULT_SETTINGS = {
-  ipAddress: '192.168.x.x',
-  backendPort: '8080',
-  dashboardPort: '3000',
-};
+import { DEFAULT_SETTINGS, loadSettings, resetSettings, saveSettings } from '../storage/settingsStorage';
 
 export default function useSettings() {
   const [value, setValue] = useState(DEFAULT_SETTINGS);
@@ -16,10 +9,7 @@ export default function useSettings() {
   useEffect(() => {
     async function load() {
       try {
-        const saved = await AsyncStorage.getItem(STORAGE_KEY);
-        if (saved) {
-          setValue({ ...DEFAULT_SETTINGS, ...JSON.parse(saved) });
-        }
+        setValue(await loadSettings());
       } catch (error) {
         console.warn('Could not load settings:', error);
       } finally {
@@ -31,14 +21,14 @@ export default function useSettings() {
   }, []);
 
   const save = useCallback(async (nextValue) => {
-    const cleaned = {
-      ipAddress: nextValue.ipAddress.trim(),
-      backendPort: nextValue.backendPort.trim(),
-      dashboardPort: nextValue.dashboardPort.trim(),
-    };
-    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(cleaned));
+    const cleaned = await saveSettings(nextValue);
     setValue(cleaned);
   }, []);
 
-  return { value, loaded, save };
+  const reset = useCallback(async () => {
+    const defaults = await resetSettings();
+    setValue(defaults);
+  }, []);
+
+  return { value, loaded, save, reset };
 }
