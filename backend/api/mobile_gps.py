@@ -24,9 +24,15 @@ from typing import Any
 from fastapi import WebSocket, WebSocketDisconnect
 
 from api import trace
+from assistant import config
+from assistant.core.log import get
+
+log = get("mobile_gps")
 
 # A fix older than this (no fresh frame received) is reported as disconnected.
-STALE_TIMEOUT_S = 10.0
+# Configurable via MOBILE_GPS_TIMEOUT_SECONDS; generous by default so a stationary
+# phone (which only heartbeats every ~5s) is never falsely marked disconnected.
+STALE_TIMEOUT_S = config.MOBILE_GPS_TIMEOUT_SECONDS
 
 
 def _as_float(value: Any) -> float | None:
@@ -52,6 +58,7 @@ class MobileGpsManager:
         self._accuracy: float | None = None
         self._last_update: float | None = None  # server receive epoch seconds
         self._last_monotonic: float | None = None  # for robust staleness check
+        self._was_connected = False  # for logging the connected->timeout edge once
 
     def update(
         self,
@@ -75,6 +82,8 @@ class MobileGpsManager:
             self._accuracy = accuracy
             self._last_update = time.time()
             self._last_monotonic = time.monotonic()
+            self._was_connected = True
+        log.info("GPS_UPDATE %.6f %.6f", latitude, longitude)
         return True
 
     def is_connected(self) -> bool:
@@ -82,9 +91,15 @@ class MobileGpsManager:
             return self._is_connected_locked()
 
     def _is_connected_locked(self) -> bool:
-        if self._last_monotonic is None:
-            return False
-        return (time.monotonic() - self._last_monotonic) <= STALE_TIMEOUT_S
+        connected = (
+            self._last_monotonic is not None
+            and (time.monotonic() - self._last_monotonic) <= STALE_TIMEOUT_S
+        )
+        # Log the falling edge exactly once: a live stream that just went stale.
+        if self._was_connected and not connected:
+            log.warning("GPS_TIMEOUT")
+        self._was_connected = connected
+        return connected
 
     def snapshot(self) -> dict:
         """Latest fix in the shape GET /api/mobile/location returns."""

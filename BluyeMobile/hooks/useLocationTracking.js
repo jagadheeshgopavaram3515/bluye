@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 
 import {
   GPS_STATUS,
@@ -16,6 +17,14 @@ const MIN_SEND_INTERVAL_MS = 1000;
 const MIN_DISTANCE_METERS = 2;
 const MIN_HEADING_DEGREES = 5;
 const MIN_SPEED_DELTA = 1; // m/s
+
+// GPS heartbeat — even when the phone is perfectly still we re-send the last fix
+// at least this often so the backend never falsely times the stream out. Must be
+// comfortably under the backend's MOBILE_GPS_TIMEOUT_SECONDS (default 20s).
+const HEARTBEAT_MS = 5000;
+// The heartbeat loop ticks faster than HEARTBEAT_MS so the actual gap between
+// sends stays at/below HEARTBEAT_MS rather than up to 2x it.
+const HEARTBEAT_TICK_MS = 1000;
 
 // Background tracking is deferred (Phase 3, Feature 5 — architecture only).
 // When implemented this task name would register an expo-task-manager task via
@@ -69,6 +78,10 @@ export default function useLocationTracking(settings) {
 
   const clientRef = useRef(null);
   const lastSentRef = useRef({ location: null, time: 0 });
+  const lastLocationRef = useRef(null); // most recent reading (for heartbeats)
+  const heartbeatRef = useRef(null); // heartbeat interval handle
+  const appStateSubRef = useRef(null); // AppState subscription
+  const appStateRef = useRef(AppState.currentState);
 
   // Reflect the current permission/services state on mount (no prompt).
   useEffect(() => {
@@ -83,21 +96,77 @@ export default function useLocationTracking(settings) {
     };
   }, []);
 
-  // Handles each GPS update: always refresh the UI, stream to the Pi only when
-  // connected, changed significantly, and past the 1s throttle window.
-  const handleLocation = useCallback((loc) => {
-    setLocation(loc);
+  // Write one frame to the open socket and record it as the last send. All send
+  // paths (movement + heartbeat) funnel through here. Reads only refs, so it is
+  // stable and never sees a stale closure.
+  const sendFrame = useCallback((loc) => {
+    const client = clientRef.current;
+    if (!client || !client.isConnected() || !loc) return false;
+    if (client.sendGps(loc)) {
+      lastSentRef.current = { location: loc, time: Date.now() };
+      console.log('GPS_SENT');
+      return true;
+    }
+    return false;
+  }, []);
+
+  // Handles each GPS reading from the watcher: refresh the UI + last-known fix,
+  // then stream to the Pi when moved significantly OR the heartbeat window has
+  // elapsed. Does NOT reconnect — it reuses the single socket opened in start().
+  const handleLocation = useCallback(
+    (loc) => {
+      setLocation(loc);
+      lastLocationRef.current = loc;
+      console.log('GPS_UPDATE', loc.latitude, loc.longitude);
+
+      const client = clientRef.current;
+      if (!client || !client.isConnected()) return;
+
+      const last = lastSentRef.current;
+      const now = Date.now();
+      const moved = hasMovedSignificantly(last.location, loc);
+      const heartbeatDue = !last.time || now - last.time >= HEARTBEAT_MS;
+      if (!moved && !heartbeatDue) return;
+      // Throttle movement-only sends so GPS jitter can't flood the socket; a due
+      // heartbeat always goes through.
+      if (moved && !heartbeatDue && last.time && now - last.time < MIN_SEND_INTERVAL_MS) {
+        return;
+      }
+      sendFrame(loc);
+    },
+    [sendFrame]
+  );
+
+  // Heartbeat tick: while connected, if no frame has gone out for HEARTBEAT_MS,
+  // re-send the last known fix so a stationary phone stays "connected".
+  const heartbeatTick = useCallback(() => {
     const client = clientRef.current;
     if (!client || !client.isConnected()) return;
-
+    const loc = lastLocationRef.current;
+    if (!loc) return;
     const last = lastSentRef.current;
     const now = Date.now();
-    if (last.time && now - last.time < MIN_SEND_INTERVAL_MS) return;
-    if (!hasMovedSignificantly(last.location, loc)) return;
+    if (last.time && now - last.time < HEARTBEAT_MS) return; // a recent send keeps it fresh
+    console.log('GPS_HEARTBEAT');
+    sendFrame(loc);
+  }, [sendFrame]);
 
-    if (client.sendGps(loc)) {
-      lastSentRef.current = { location: loc, time: now };
+  // Start the foreground watcher + heartbeat loop. Idempotent; does not touch the
+  // socket (that is owned by start()/stop()). Used on resume from background too.
+  const beginWatch = useCallback(async () => {
+    await startLocationTracking(handleLocation);
+    if (heartbeatRef.current) clearInterval(heartbeatRef.current);
+    heartbeatRef.current = setInterval(heartbeatTick, HEARTBEAT_TICK_MS);
+  }, [handleLocation, heartbeatTick]);
+
+  // Pause the watcher + heartbeat WITHOUT dropping the socket, so a graceful
+  // background pause can resume instantly.
+  const endWatch = useCallback(async () => {
+    if (heartbeatRef.current) {
+      clearInterval(heartbeatRef.current);
+      heartbeatRef.current = null;
     }
+    await stopLocationTracking();
   }, []);
 
   const start = useCallback(async () => {
@@ -107,12 +176,18 @@ export default function useLocationTracking(settings) {
       return { ok: false, status };
     }
 
-    // Open a dedicated, enabled realtime connection for the GPS bridge.
+    // Open ONE dedicated realtime connection for the GPS bridge and reuse it for
+    // the whole session. It only reconnects on socket close/error (handled inside
+    // RealtimeClient) — never per GPS frame.
     const client = new RealtimeClient(settings, { enabled: true });
-    client.onStateChange(setWsState);
+    client.onStateChange((s) => {
+      setWsState(s);
+      console.log('WS_STATE', client.getReadyState());
+    });
     client.connect();
     clientRef.current = client;
     lastSentRef.current = { location: null, time: 0 };
+    lastLocationRef.current = null;
 
     // Seed an immediate reading, then watch for changes.
     try {
@@ -121,24 +196,53 @@ export default function useLocationTracking(settings) {
     } catch {
       // ignore — the watcher below will deliver readings shortly
     }
-    await startLocationTracking(handleLocation);
+    await beginWatch();
     setIsTracking(true);
+
+    // Pause tracking in the background; resume automatically on return. The
+    // socket is left intact across the pause and reconnected on resume if the OS
+    // dropped it.
+    if (appStateSubRef.current) appStateSubRef.current.remove();
+    appStateSubRef.current = AppState.addEventListener('change', (next) => {
+      const prev = appStateRef.current;
+      appStateRef.current = next;
+      if (!clientRef.current) return;
+      if (next === 'active' && prev !== 'active') {
+        clientRef.current.connect(); // no-op if the socket is still open
+        beginWatch();
+      } else if (next !== 'active' && prev === 'active') {
+        endWatch();
+      }
+    });
+
     return { ok: true, status };
-  }, [settings, handleLocation]);
+  }, [settings, handleLocation, beginWatch, endWatch]);
 
   const stop = useCallback(async () => {
-    await stopLocationTracking();
+    if (appStateSubRef.current) {
+      appStateSubRef.current.remove();
+      appStateSubRef.current = null;
+    }
+    await endWatch();
     if (clientRef.current) {
       clientRef.current.disconnect();
       clientRef.current = null;
     }
     setIsTracking(false);
     setWsState(CONNECTION_STATE.DISABLED);
-  }, []);
+  }, [endWatch]);
 
   // Ensure tracking + socket are torn down if the owner unmounts.
   useEffect(() => {
     return () => {
+      if (appStateSubRef.current) {
+        appStateSubRef.current.remove();
+        appStateSubRef.current = null;
+      }
+      if (heartbeatRef.current) {
+        clearInterval(heartbeatRef.current);
+        heartbeatRef.current = null;
+      }
       stopLocationTracking();
       if (clientRef.current) {
         clientRef.current.disconnect();

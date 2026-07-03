@@ -35,6 +35,12 @@ from navigation.route_manager import route_manager
 _HERE = os.path.dirname(__file__)
 
 
+class NavigationTestRequest(BaseModel):
+    """Body for the temporary POST /api/navigation/test debug endpoint."""
+
+    destination: str = Field(..., min_length=1, description="Place to route to")
+
+
 async def ws_dashboard(ws: WebSocket) -> None:
     """Real-time dashboard state push. Sends the snapshot on connect, then every
     change. The dashboard is a passive observer — it sends nothing back."""
@@ -208,6 +214,16 @@ def create_app() -> FastAPI:
         instruction — computed live against the phone's latest GPS fix. `active`
         is False when no route is set. The ORS key is never exposed here."""
         return route_manager.snapshot()
+
+    @app.post("/api/navigation/test")
+    async def navigation_test(req: NavigationTestRequest):
+        """TEMP DEBUG: start a REAL route without voice. Calls the exact same
+        route_manager.start() the voice path uses, so the pipeline logs
+        (ROUTE_START_REQUEST -> GPS_CONNECTED -> ROUTE_GEOCODE -> ROUTE_CREATED |
+        ROUTE_FAILED reason=...) fire identically. Returns whether the route
+        activated plus the live route snapshot (active/polyline/eta/steps)."""
+        started = await route_manager.start(req.destination)
+        return {"started": bool(started), **route_manager.snapshot()}
 
     # Streaming voice/chat WebSocket (desktop-speed sentence streaming + audio STT).
     app.add_api_websocket_route("/ws/chat", ws_chat)

@@ -176,7 +176,12 @@ class GeminiClient:
         now = local_now()
         parts = [system, identity_context,
                  f"For reference, right now it is {now:%I:%M %p} on "
-                 f"{now:%A, %d %B %Y}. Use this whenever the user asks the time or date."]
+                 f"{now:%A, %d %B %Y}. Use this whenever the user asks the time or date. "
+                 "SCHEDULES: if a memory says the user does something at a set time "
+                 "(e.g. 'gym at 5pm', 'meditates every morning'), that is their normal "
+                 "routine, NOT a task to start now. Do NOT tell or nag them to do a "
+                 "scheduled activity unless the current time above is within about 30 "
+                 "minutes of its time; at any other hour, never bring it up on your own."]
         if memory:
             if recall:
                 parts.append(

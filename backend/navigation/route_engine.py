@@ -26,12 +26,15 @@ except Exception:  # pragma: no cover
     pass
 
 from api import trace
+from assistant.core.log import get
 from navigation.navigation_state import (
     Geocoded,
     Route,
     RouteStep,
     cumulative_distances,
 )
+
+log = get("navigation.route")
 
 ORS_URL = "https://api.openrouteservice.org/v2/directions/driving-car/geojson"
 _TIMEOUT_S = 15.0
@@ -53,6 +56,8 @@ def route(
     key = _api_key()
     if not key:
         trace.log("ROUTE NO KEY", None, reason=f"{_ENV_KEY} not set")
+        # Step 4: the single most common cause of "route never activates".
+        log.warning("ROUTE_FAILED reason=no_ors_key (%s not set)", _ENV_KEY)
         return None
 
     body = {
@@ -63,6 +68,7 @@ def route(
         ],
         "instructions": True,
     }
+    resp = None
     try:
         resp = requests.post(
             ORS_URL,
@@ -74,11 +80,23 @@ def route(
         data = resp.json()
     except Exception as exc:  # network / HTTP / JSON error → no route
         trace.failure("ROUTE", exc)
+        status = getattr(resp, "status_code", None)
+        # ORS returns 401 (bad key), 403 (quota/plan), 404 (unroutable) with a
+        # JSON body — surface both so the exact reason is obvious in the log.
+        body_snippet = ""
+        if resp is not None:
+            try:
+                body_snippet = resp.text[:200].replace("\n", " ")
+            except Exception:
+                body_snippet = ""
+        log.warning("ROUTE_FAILED reason=ors_http_error status=%s type=%s msg=%s body=%s",
+                    status, type(exc).__name__, str(exc)[:160], body_snippet)
         return None
 
     parsed = _parse_geojson(data, destination, label)
     if parsed is None:
         trace.log("ROUTE EMPTY", None, destination=label)
+        log.warning("ROUTE_FAILED reason=ors_empty_result destination=%r", label)
         return None
     trace.log(
         "ROUTE OK",

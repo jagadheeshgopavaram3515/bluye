@@ -34,11 +34,42 @@ from fastapi import WebSocket, WebSocketDisconnect
 
 from api import bridge, runtime, trace
 from api.dashboard import dashboard, speaking_emotion
+from api.mobile_gps import mobile_gps
 from assistant.stt.recognizer import _has_real_speech
 from bluye.navigation import NAV_CLEAR_SIGNAL, NavigationSimulator
 from navigation.route_manager import route_manager
 
 navigation = NavigationSimulator(dashboard)
+
+
+async def _supervised_route_start(destination: str, turn: str | None) -> None:
+    """Drive the REAL route engine off the turn path, surfacing failures.
+
+    The mock panel simulator is independent and still runs on audio_end; this
+    only handles the handoff to route_manager. Launched via asyncio.create_task,
+    so without this wrapper a False result or a raised exception would be
+    silently swallowed — which is exactly why the real route "never activated"
+    while the mock kept working. Every outcome is now traced.
+    """
+    try:
+        activated = await route_manager.start(destination)
+        if activated:
+            _nav_log.info("ROUTE_CREATED destination=%s", destination)
+        else:
+            # route_manager / route_engine already logged the SPECIFIC reason
+            # (no_gps / geocode_miss / no_ors_key / ors_http_error / …). This is
+            # the voice-flow boundary confirmation (Step 5).
+            trace.log("ROUTE_FAILED", turn, destination=destination,
+                      reason="start_returned_false")
+            _nav_log.warning("ROUTE_FAILED reason=start_returned_false destination=%s "
+                             "(see the preceding ROUTE_FAILED reason=… for the exact cause)",
+                             destination)
+    except Exception as exc:
+        trace.failure("ROUTE", exc, turn)
+        trace.log("ROUTE_FAILED", turn, destination=destination,
+                  reason="exception", type=type(exc).__name__)
+        _nav_log.warning("ROUTE_FAILED reason=exception type=%s destination=%s",
+                         type(exc).__name__, destination)
 
 # Gemini audio STT hallucinates on non-speech (silence/room noise): it emits
 # timestamp strings ("00:00:00.677 - 00:01:21.000"), bracketed tags ("[music]"),
@@ -49,8 +80,12 @@ _BRACKET_RE = re.compile(r"^[\[\(\<].*[\]\)\>]$")
 
 # Model labels for the trace layer ONLY (read-only; not used for any call).
 from assistant import config as _cfg  # noqa: E402
+from assistant.core.log import get as _get_log  # noqa: E402
 _STT_MODEL = _cfg.HYBRID_STT_MODEL
 _LLM_MODEL = _cfg.GEMINI_MODEL
+
+# Always-on voice/navigation diagnostics (independent of the BLUYE_TRACE gate).
+_nav_log = _get_log("navigation.voice")
 
 
 def _is_noise_transcript(text: str) -> bool:
@@ -300,9 +335,24 @@ async def ws_chat(websocket: WebSocket) -> None:
                 # Drop STT hallucinations from noise/silence — do NOT reply to them,
                 # and clear the listening state so the avatar returns to idle.
                 if _is_noise_transcript(user_text):
+                    # Still surface the RAW transcript + NAV_DEBUG: if a real nav
+                    # command was mis-heard into "noise", this is the only place it
+                    # is visible before it's discarded.
+                    _nav_log.info("VOICE_TEXT=%s", user_text)
+                    _nav_log.info("NAV_INTENT_DETECTED=false (transcript dropped: non-speech/hallucination)")
                     trace.mark_turn(False)  # READ-ONLY: turn ended with no usable transcript
                     ignored_turn = turn
                     dashboard.transition(ignored_turn, "idle", "idle-default")
+                    await send_json({
+                        "type": "nav_debug",
+                        "transcript": user_text,
+                        "nav_intent": False,
+                        "action": None,
+                        "destination": None,
+                        "gps_connected": bool(mobile_gps.snapshot().get("connected")),
+                        "reason": "noise_filtered",
+                        "turn_id": ignored_turn,
+                    })
                     await send_json({"type": "ignored", "text": user_text,
                                                "reason": "non-speech / STT hallucination",
                                                "turn_id": ignored_turn})
@@ -336,8 +386,25 @@ async def ws_chat(websocket: WebSocket) -> None:
                                            "turn_id": turn})
                 continue
 
+            # ---- voice-navigation trace (Steps 1-4, 7) -----------------------
+            _nav_log.info("VOICE_TEXT=%s", user_text)
+
             # ---- mock navigation: store start intent; Gemini/TTS still win ----
             nav_intent = bridge.detect_navigation_intent(user_text)
+            _nav_log.info("NAV_INTENT_DETECTED=%s", "true" if nav_intent else "false")
+            nav_destination = nav_intent.get("destination") if nav_intent else None
+            gps_connected = bool(mobile_gps.snapshot().get("connected"))
+            # Step 7: mirror the decision to the client so the whole path is
+            # visible in the browser without reading server logs. Temporary.
+            await send_json({
+                "type": "nav_debug",
+                "transcript": user_text,
+                "nav_intent": bool(nav_intent),
+                "action": nav_intent["action"] if nav_intent else None,
+                "destination": nav_destination,
+                "gps_connected": gps_connected,
+                "turn_id": turn,
+            })
             if nav_intent:
                 if nav_intent["action"] == "stop":
                     pending_navigation_cancel = True
@@ -348,12 +415,19 @@ async def ws_chat(websocket: WebSocket) -> None:
                 else:
                     pending_navigation_destination = nav_intent["destination"]
                     pending_navigation_cancel = False
+                    _nav_log.info("PARSED_DESTINATION=%s", pending_navigation_destination)
+                    # Step 4: log at the voice-flow boundary, right before the
+                    # real route engine is invoked (route_manager.start).
+                    _nav_log.info("ROUTE_START_REQUEST DESTINATION=%s",
+                                  pending_navigation_destination)
                     trace.log("NAV PENDING", turn, destination=pending_navigation_destination)
                     # Phase 4B: compute the REAL route now (in the background) so
                     # the live map has a polyline by the time Bluye finishes the
-                    # spoken line. Independent of the mock panel simulator.
+                    # spoken line. Independent of the mock panel simulator. The
+                    # supervisor wrapper makes a silent GPS/geocode/route failure
+                    # visible instead of dying inside a discarded task.
                     asyncio.create_task(
-                        route_manager.start(pending_navigation_destination)
+                        _supervised_route_start(pending_navigation_destination, turn)
                     )
 
             # ---- beast mode: deterministic, no Gemini call --------------------

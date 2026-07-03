@@ -46,7 +46,7 @@ GEMINI_RATE_LIMIT_DELAY = float(_get("GEMINI_RATE_LIMIT_DELAY", "0.5"))
 # Max number of recent history messages included in the Gemini prompt.
 GEMINI_MAX_HISTORY = int(_get("GEMINI_MAX_HISTORY", "5"))
 # Minimum seconds between LLM dispatches — throttles Gemini to dodge 429s.
-GEMINI_MIN_DISPATCH_INTERVAL = float(_get("GEMINI_MIN_DISPATCH_INTERVAL", "3.0"))
+GEMINI_MIN_DISPATCH_INTERVAL = float(_get("GEMINI_MIN_DISPATCH_INTERVAL", "1.5"))
 
 # ---------------------------------------------------------------- STT
 # faster-whisper model: tiny / base / small / medium / large-v3
@@ -99,12 +99,12 @@ VAD_FRAME_MS = 30                                           # 10/20/30 supported
 # (snappy for quick questions); the longer you speak, the more silence is
 # tolerated before ending (so mid-sentence thinking pauses don't cut you off),
 # up to VAD_SILENCE_MAX_MS. This is what lets long sentences be heard fully.
-VAD_SILENCE_MS = int(_get("VAD_SILENCE_MS", "500"))         # base end-of-turn gap
-VAD_SILENCE_MAX_MS = int(_get("VAD_SILENCE_MAX_MS", "1300"))  # cap for long speech
+VAD_SILENCE_MS = int(_get("VAD_SILENCE_MS", "650"))         # base end-of-turn gap
+VAD_SILENCE_MAX_MS = int(_get("VAD_SILENCE_MAX_MS", "1600"))  # cap for long speech
 VAD_SILENCE_GROW_MS_PER_SEC = int(_get("VAD_SILENCE_GROW_MS_PER_SEC", "180"))
 VAD_MIN_UTTERANCE_MS = int(_get("VAD_MIN_UTTERANCE_MS", "250"))
 VAD_MAX_UTTERANCE_MS = int(_get("VAD_MAX_UTTERANCE_MS", "30000"))  # allow long turns
-SEMANTIC_ENDPOINTING = _get("SEMANTIC_ENDPOINTING", "true").lower() == "true"
+SEMANTIC_ENDPOINTING = _get("SEMANTIC_ENDPOINTING", "false").lower() == "true"
 SEMANTIC_ENDPOINT_MIN_MS = int(_get("SEMANTIC_ENDPOINT_MIN_MS", "900"))
 SEMANTIC_ENDPOINT_SILENCE_MS = int(_get("SEMANTIC_ENDPOINT_SILENCE_MS", "240"))
 
@@ -154,6 +154,13 @@ ENABLE_AEC = _get("ENABLE_AEC", "true").lower() == "true"
 # How long to keep ignoring the mic after speech ends (echo tail), milliseconds.
 SPEECH_TAIL_GUARD_MS = int(_get("SPEECH_TAIL_GUARD_MS", "400"))
 
+# ---------------------------------------------------------------- Mobile GPS
+# The phone streams live GPS over /ws/mobile. GET /api/mobile/location reports
+# connected=False when no frame has arrived for this many seconds. The mobile app
+# sends a heartbeat every ~5s even while stationary, so a generous window here
+# keeps a still phone "connected" without hiding a genuinely dead stream.
+MOBILE_GPS_TIMEOUT_SECONDS = float(_get("MOBILE_GPS_TIMEOUT_SECONDS", "20"))
+
 # ---------------------------------------------------------------- Files
 DATA_DIR = _get("DATA_DIR", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 NAME_FILE = os.path.join(DATA_DIR, "user_name.txt")
@@ -172,7 +179,7 @@ MEMORY_TOP_K = int(_get("MEMORY_TOP_K", "5"))
 # relevant memories surface naturally but an off-topic past chat doesn't hijack a
 # reply. When the user explicitly asks to recall, the lower RECALL threshold is
 # used so Bluye can actually remember.
-MEMORY_MIN_SIMILARITY = float(_get("MEMORY_MIN_SIMILARITY", "0.18"))
+MEMORY_MIN_SIMILARITY = float(_get("MEMORY_MIN_SIMILARITY", "0.30"))
 MEMORY_RECALL_MIN_SIMILARITY = float(_get("MEMORY_RECALL_MIN_SIMILARITY", "0.05"))
 SUMMARY_EVERY_TURNS = int(_get("SUMMARY_EVERY_TURNS", "10"))
 
@@ -190,6 +197,11 @@ MEMORY_EMBED_MODEL_ST = _get("MEMORY_EMBED_MODEL_ST", "all-MiniLM-L6-v2")
 # Layer 1: working-memory turns kept (always injected). Tip: also raise
 # GEMINI_MAX_HISTORY in .env to widen the verbatim recent-turn window.
 MEMORY_WORKING_TURNS = int(_get("MEMORY_WORKING_TURNS", "24"))
+# The working-memory "current topic" is a consolidation summary refreshed only
+# every ~20 turns. Without decay it lingers and bleeds a stale subject (e.g. an
+# old "gym" chat) into every later unrelated turn. Stop injecting it once it is
+# older than this many seconds (0 = never expire).
+MEMORY_TOPIC_TTL_S = float(_get("MEMORY_TOPIC_TTL_S", "600"))
 # Consolidation (LLM extraction) cadence and importance gate.
 MEMORY_CONSOLIDATE_EVERY = int(_get("MEMORY_CONSOLIDATE_EVERY", "20"))
 MEMORY_IMPORTANCE_THRESHOLD = int(_get("MEMORY_IMPORTANCE_THRESHOLD", "6"))
@@ -234,7 +246,7 @@ REALTIME_MAX_RESULTS = int(_get("REALTIME_MAX_RESULTS", "5"))
 REALTIME_GL = _get("REALTIME_GL", "IN")   # SerpAPI geo (country)
 REALTIME_HL = _get("REALTIME_HL", "en")   # SerpAPI host language
 # Article extraction (readability-lxml / trafilatura; bs4 helper only).
-REALTIME_EXTRACT = _get("REALTIME_EXTRACT", "true").lower() == "true"
+REALTIME_EXTRACT = _get("REALTIME_EXTRACT", "false").lower() == "true"
 REALTIME_MAX_EXTRACT_ARTICLES = int(_get("REALTIME_MAX_EXTRACT_ARTICLES", "3"))
 REALTIME_FETCH_TIMEOUT_S = float(_get("REALTIME_FETCH_TIMEOUT_S", "5.0"))
 REALTIME_EXTRACT_MAX_CHARS = int(_get("REALTIME_EXTRACT_MAX_CHARS", "1200"))

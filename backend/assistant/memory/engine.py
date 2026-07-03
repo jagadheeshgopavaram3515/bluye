@@ -314,8 +314,10 @@ class MemoryEngine:
             sim = float(h.get("score", 0.0))
             if sim < min_similarity:
                 continue
-            # similarity dominates; importance gently boosts; recall widens.
-            rank = sim * (0.7 + 0.06 * imp)
+            # similarity dominates; importance only gently boosts (a smaller
+            # coefficient so a high-importance-but-off-topic memory — e.g. a gym
+            # routine — can't outrank a genuinely relevant one); recall widens.
+            rank = sim * (0.85 + 0.03 * imp)
             scored.append((rank, h))
         scored.sort(key=lambda x: x[0], reverse=True)
         return [h for _, h in scored]

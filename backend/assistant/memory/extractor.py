@@ -71,7 +71,10 @@ _EXTRACT_SYSTEM = (
     "Rules: Only include FACTS the user actually stated about THEMSELVES. Omit any "
     "field you have nothing for (use [] or \"\"). importance>=6 means a real life "
     "event (new job, started a project, a dream, an interview, a relationship, a "
-    "purchase). Small talk and commands are importance<=3. Do NOT invent anything."
+    "purchase). Small talk and commands are importance<=3. Do NOT invent anything. "
+    "For routines and habits, ALWAYS keep the time or day the user gave — write "
+    "\"gym at 5pm\" or \"meditates every morning\", never a bare \"gym\" — so the "
+    "schedule is preserved and can't be mistaken for a right-now task."
 )
 
 

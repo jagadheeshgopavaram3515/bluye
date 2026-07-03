@@ -11,7 +11,15 @@ const PICKUP_LINE = "Hey, I'm here. Where are we headed?";
 // fixed thresholds work without any calibration/adaptation/gain.
 const VAD_START = 0.035; // begin an utterance above this RMS
 const VAD_STOP = 0.018; // below this = silence
-const VAD_SILENCE_MS = 300; // trailing silence before handing audio to STT
+// Adaptive end-of-turn silence. Short replies end after exactly VAD_SILENCE_MS
+// (no added latency); only utterances LONGER than VAD_SILENCE_GROW_AFTER_MS get
+// extra tolerance, so a mid-sentence pause in a long message won't cut it off.
+// The window is frozen the instant speech stops (see below) so it can never
+// inflate while we wait — that runaway was the source of the extra ~2s latency.
+const VAD_SILENCE_MS = 300; // base trailing silence — quick answers end this fast
+const VAD_SILENCE_MAX_MS = 1300; // cap once an utterance is long
+const VAD_SILENCE_GROW_AFTER_MS = 1500; // speech shorter than this uses the base unchanged
+const VAD_SILENCE_GROW_MS_PER_SEC = 180; // +tolerance per second spoken beyond that
 const VAD_MIN_MS = 320; // shortest utterance that counts as speech
 const ECHO_COOLDOWN_MS = 350; // brief post-playback guard before listening resumes
 const VAD_PEAK_MIN = 0.08; // utterance must contain a real, loud speech peak
@@ -308,6 +316,7 @@ export default function VoiceController({
     let vSpeaking = false;
     let vFrames: Float32Array[] = [];
     let vSilenceAt = 0;
+    let vSilenceNeeded = 0; // end-of-turn window, frozen when speech stops
     let vSpeechAt = 0;
     let vPeak = 0;
     let listeningSent = false; // SAFETY: every "listening" must reach audio OR cancel
@@ -391,9 +400,20 @@ export default function VoiceController({
         vFrames.push(new Float32Array(buf));
         if (rms > vPeak) vPeak = rms;
         if (rms < VAD_STOP) {
-          if (!vSilenceAt) vSilenceAt = now;
-          else if (now - vSilenceAt > VAD_SILENCE_MS) {
-            console.log("[VAD] silence detected");
+          if (!vSilenceAt) {
+            // Speech just stopped: FREEZE the end-of-turn window now, based on how
+            // long the user actually spoke. Short utterances keep the snappy base;
+            // only speech beyond VAD_SILENCE_GROW_AFTER_MS earns extra tolerance.
+            // Freezing here means the window can't inflate while we wait.
+            vSilenceAt = now;
+            const spokenMs = now - vSpeechAt;
+            const extraMs = Math.max(0, spokenMs - VAD_SILENCE_GROW_AFTER_MS);
+            vSilenceNeeded = Math.min(
+              VAD_SILENCE_MAX_MS,
+              VAD_SILENCE_MS + (extraMs / 1000) * VAD_SILENCE_GROW_MS_PER_SEC
+            );
+          } else if (now - vSilenceAt > vSilenceNeeded) {
+            console.log(`[VAD] silence detected (waited ${Math.round(vSilenceNeeded)}ms after ${Math.round(vSilenceAt - vSpeechAt)}ms speech)`);
             vSpeaking = false;
             const longEnough = now - vSpeechAt >= VAD_MIN_MS;
             const loudEnough = vPeak >= VAD_PEAK_MIN;

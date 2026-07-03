@@ -12,7 +12,7 @@ from assistant import config
 from assistant.memory.schema import JSONStore, now_ts
 
 _DEFAULT = {
-    "topic": "", "goal": "", "task": "", "emotion": "",
+    "topic": "", "topic_ts": 0.0, "goal": "", "task": "", "emotion": "",
     "entities": [], "turns": [],
 }
 
@@ -38,6 +38,7 @@ class WorkingMemory:
         def _mut(d):
             if topic is not None:
                 d["topic"] = topic
+                d["topic_ts"] = now_ts()   # stamp so render() can expire it
             if goal is not None:
                 d["goal"] = goal
             if task is not None:
@@ -60,16 +61,22 @@ class WorkingMemory:
     def render(self) -> str:
         """A compact working-memory header for the prompt (state only — the
         verbatim recent turns are rendered separately by the facade)."""
-        s = self.state()
+        d = self._store.load()
         bits = []
-        if s.get("topic"):
-            bits.append(f"current topic: {s['topic']}")
-        if s.get("goal"):
-            bits.append(f"current goal: {s['goal']}")
-        if s.get("task"):
-            bits.append(f"current task: {s['task']}")
-        if s.get("emotion"):
-            bits.append(f"user mood: {s['emotion']}")
-        if s.get("entities"):
-            bits.append("recent topics: " + ", ".join(s["entities"][-6:]))
+        # The topic is a consolidation summary that only refreshes every ~20
+        # turns. Injected forever it bleeds an old subject (e.g. a past "gym"
+        # chat) into every later, unrelated turn — so expire it once stale.
+        topic = d.get("topic")
+        ttl = config.MEMORY_TOPIC_TTL_S
+        topic_ts = float(d.get("topic_ts") or 0.0)
+        if topic and (ttl <= 0 or (now_ts() - topic_ts) <= ttl):
+            bits.append(f"current topic: {topic}")
+        if d.get("goal"):
+            bits.append(f"current goal: {d['goal']}")
+        if d.get("task"):
+            bits.append(f"current task: {d['task']}")
+        if d.get("emotion"):
+            bits.append(f"user mood: {d['emotion']}")
+        if d.get("entities"):
+            bits.append("recent topics: " + ", ".join(d["entities"][-6:]))
         return "; ".join(bits)

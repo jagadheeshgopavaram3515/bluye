@@ -19,13 +19,38 @@ export const TOPICS = {
   GPS_UPDATE: 'gps_update',
 };
 
+// The mobile GPS bridge has EXACTLY one valid backend path. Everything below
+// funnels the URL onto it so the phone can never connect to /ws (the chat socket)
+// or any stale path — the cause of intermittent/complete GPS failure when wsUrl
+// is empty, reset, or a legacy value.
+export const WS_MOBILE_PATH = '/ws/mobile';
+
+// ws://host:port/ws/mobile derived purely from the backend ip/port settings.
+export function deriveMobileWsUrl(settings) {
+  return `${getBackendUrl(settings).replace(/^http/, 'ws')}${WS_MOBILE_PATH}`;
+}
+
+// Force any configured wsUrl onto the canonical /ws/mobile path. Empty or
+// unparseable input falls back to the derived URL. Idempotent, so re-running it
+// on an already-correct value is a no-op. This is the single source of truth.
+export function normalizeMobileWsUrl(settings) {
+  const raw = (settings?.wsUrl ?? '').trim();
+  if (!raw) return deriveMobileWsUrl(settings);
+  const origin = raw.replace(/\/+$/, '').match(/^(wss?:\/\/[^/]+)/i);
+  if (!origin) return deriveMobileWsUrl(settings); // not a ws:// URL → derive
+  return `${origin[1]}${WS_MOBILE_PATH}`;
+}
+
 export function getRealtimeUrl(settings) {
-  // Prefer the explicitly configured mobile WebSocket URL (Settings screen).
-  if (settings?.wsUrl && settings.wsUrl.trim()) {
-    return settings.wsUrl.trim();
+  let url = normalizeMobileWsUrl(settings);
+  // Req 5: hard guarantee — never hand back anything but /ws/mobile.
+  if (!url.endsWith(WS_MOBILE_PATH)) {
+    const corrected = deriveMobileWsUrl(settings);
+    console.warn('WS_URL_INVALID', url, '-> auto-correcting to', corrected);
+    url = corrected;
   }
-  // Fallback: derive from the backend URL (http://host:port -> ws://host:port/ws).
-  return `${getBackendUrl(settings).replace(/^http/, 'ws')}/ws`;
+  console.log('USING_WS_URL', url); // Req 4: logged on every connect (incl. startup)
+  return url;
 }
 
 export const CONNECTION_STATE = {
@@ -152,6 +177,12 @@ export class RealtimeClient {
 
   isConnected() {
     return this.state === CONNECTION_STATE.OPEN;
+  }
+
+  // Raw WebSocket.readyState (0 CONNECTING, 1 OPEN, 2 CLOSING, 3 CLOSED), or -1
+  // when no socket exists. Used for the WS_STATE diagnostic log.
+  getReadyState() {
+    return this.socket ? this.socket.readyState : -1;
   }
 
   scheduleReconnect() {

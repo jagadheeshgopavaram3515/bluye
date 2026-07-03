@@ -118,6 +118,58 @@ export default function BluyeAvatar({
     }
   }
 
+  // ---- pre-warm / cool the talking pool --------------------------------------
+  // Talking clips only ever play while "speaking", so their decoder is cold when
+  // a reply begins — the crossfade then briefly reveals the always-on idle base
+  // underneath (looks like "idle video before it talks"). Pre-decode them during
+  // "thinking" (composited + playing but opacity 0) so the first talking frame is
+  // already on-screen the instant speech starts.
+  function warmTalking() {
+    setComposited((current) => {
+      if (TALKING.every((c) => current.has(c))) return current;
+      const next = new Set(current);
+      for (const c of TALKING) next.add(c);
+      return next;
+    });
+    for (const c of TALKING) {
+      const v = refs.current[c];
+      if (!v) continue;
+      try {
+        const p = v.play();
+        if (p && typeof p.catch === "function") p.catch(() => {});
+      } catch {
+        /* noop */
+      }
+    }
+  }
+
+  // Stop + drop any talking layer that isn't the one on screen, so pre-warmed or
+  // rotated-past clips don't keep decoding once we're no longer speaking.
+  function coolTalking() {
+    const activeClip = activeRef.current;
+    setComposited((current) => {
+      let next: Set<string> | null = null;
+      for (const c of TALKING) {
+        if (c !== activeClip && current.has(c)) {
+          next = next ?? new Set(current);
+          next.delete(c);
+        }
+      }
+      return next ?? current;
+    });
+    for (const c of TALKING) {
+      if (c === activeClip) continue;
+      const v = refs.current[c];
+      if (!v) continue;
+      try {
+        v.pause();
+        v.currentTime = 0;
+      } catch {
+        /* noop */
+      }
+    }
+  }
+
   function clearTimers() {
     if (talkTimer.current) {
       clearInterval(talkTimer.current);
@@ -128,6 +180,7 @@ export default function BluyeAvatar({
       exprTimer.current = null;
     }
     oneShotEnd.current = null;
+    coolTalking();
   }
 
   function stopTalking() {
@@ -157,7 +210,7 @@ export default function BluyeAvatar({
     if (beastRef.current) return;
     if (stateRef.current === "speaking") startTalking();
     else {
-      stopTalking();
+      clearTimers(); // stops rotation + cools the pre-warmed talking pool
       playClip("idle");
     }
   }
@@ -216,6 +269,7 @@ export default function BluyeAvatar({
     } else if (state === "thinking") {
       clearTimers();
       playClip("thinking");
+      warmTalking(); // pre-decode talking clips so speaking shows instantly (no idle flash)
     } else if (state === "speaking") {
       if (e === "laughing") {
         stopTalking();
@@ -227,11 +281,6 @@ export default function BluyeAvatar({
       } else if (e === "anger") {
         clearTimers();
         playClip("anger");
-      } else if (e === "curious") {
-        stopTalking();
-        playClip("curious");
-        if (exprTimer.current) clearTimeout(exprTimer.current);
-        exprTimer.current = setTimeout(afterExpression, 4000); // 3–5s window
       } else if (e === "comming close happily" || e === "greeting") {
         stopTalking();
         oneShotEnd.current = afterExpression;
@@ -258,7 +307,10 @@ export default function BluyeAvatar({
     } catch {
       /* noop */
     }
-    return () => clearTimers();
+    return () => {
+      if (talkTimer.current) clearInterval(talkTimer.current);
+      if (exprTimer.current) clearTimeout(exprTimer.current);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
