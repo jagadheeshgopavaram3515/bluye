@@ -57,6 +57,10 @@ export function getDashboardState(settings) {
   return getJson(`${getBackendUrl(settings)}/api/dashboard/state`);
 }
 
+export function getNavigationRoute(settings) {
+  return getJson(`${getBackendUrl(settings)}/api/navigation/route`);
+}
+
 // ---------------------------------------------------------------------------
 // Phase 2 endpoints (may not exist on the backend yet). Callers are expected
 // to catch failures and degrade gracefully — see the useSystemStats / useLogs

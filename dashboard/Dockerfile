@@ -1,20 +1,20 @@
 # Bluye dashboard production image.
-# Build context = repo root (D:\Bluye). Build:
-#   docker build -f dashboard/Dockerfile -t bluye-dashboard .
+# Build context = dashboard/. Build:
+#   docker build -f Dockerfile -t bluye-dashboard .
 #
 # The browser runs outside Docker, so NEXT_PUBLIC_BLUYE_API must be a URL the
 # browser can reach. Local compose defaults to http://localhost:8080.
 FROM node:20-bookworm-slim AS deps
 
 WORKDIR /app
-COPY dashboard/package.json dashboard/package-lock.json ./
+COPY package.json package-lock.json ./
 RUN npm ci
 
 FROM node:20-bookworm-slim AS builder
 
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
-COPY dashboard/ ./
+COPY . ./
 
 ARG NEXT_PUBLIC_BLUYE_API=http://localhost:8080
 ARG NEXT_PUBLIC_STATE_PATH=/api/dashboard/state

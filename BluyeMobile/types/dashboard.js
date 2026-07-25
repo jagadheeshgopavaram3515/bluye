@@ -3,8 +3,11 @@
 
 /**
  * @typedef {Object} NavigationState
+ * @property {string} status
  * @property {string} destination
  * @property {string} eta
+ * @property {string} remaining
+ * @property {string} current_segment
  * @property {number} progress
  */
 

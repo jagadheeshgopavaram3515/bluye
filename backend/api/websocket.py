@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from difflib import SequenceMatcher
 import re
 import time
 
@@ -36,20 +37,16 @@ from api import bridge, runtime, trace
 from api.dashboard import dashboard, speaking_emotion
 from api.mobile_gps import mobile_gps
 from assistant.stt.recognizer import _has_real_speech
-from bluye.navigation import NAV_CLEAR_SIGNAL, NavigationSimulator
 from navigation.route_manager import route_manager
-
-navigation = NavigationSimulator(dashboard)
 
 
 async def _supervised_route_start(destination: str, turn: str | None) -> None:
     """Drive the REAL route engine off the turn path, surfacing failures.
 
-    The mock panel simulator is independent and still runs on audio_end; this
-    only handles the handoff to route_manager. Launched via asyncio.create_task,
+    This handles the handoff to route_manager. Launched via asyncio.create_task,
     so without this wrapper a False result or a raised exception would be
     silently swallowed — which is exactly why the real route "never activated"
-    while the mock kept working. Every outcome is now traced.
+    Every outcome is now traced.
     """
     try:
         activated = await route_manager.start(destination)
@@ -77,6 +74,8 @@ async def _supervised_route_start(destination: str, turn: str | None) -> None:
 # replies to phantom input.
 _TIMESTAMP_RE = re.compile(r"\d{1,2}:\d{2}")
 _BRACKET_RE = re.compile(r"^[\[\(\<].*[\]\)\>]$")
+_ECHO_WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
+_SELF_ECHO_WINDOW_S = 12.0
 
 # Model labels for the trace layer ONLY (read-only; not used for any call).
 from assistant import config as _cfg  # noqa: E402
@@ -100,6 +99,30 @@ def _is_noise_transcript(text: str) -> bool:
     if letters < 2:
         return True                                  # mostly digits/symbols
     return False
+
+
+def _normalize_echo_text(text: str) -> str:
+    return " ".join(_ECHO_WORD_RE.findall((text or "").casefold()))
+
+
+def _is_self_echo_transcript(transcript: str, spoken_text: str) -> bool:
+    """Reject Bluye's own recent TTS when it leaks back through the mic."""
+    heard = _normalize_echo_text(transcript)
+    spoken = _normalize_echo_text(spoken_text)
+    if len(heard) < 6 or len(spoken) < 6:
+        return False
+
+    heard_words = heard.split()
+    if len(heard) >= 10 and heard in spoken:
+        return True
+    if len(heard_words) >= 2 and f" {heard} " in f" {spoken} ":
+        return True
+    if len(heard_words) >= 4:
+        spoken_words = set(spoken.split())
+        overlap = sum(1 for word in heard_words if word in spoken_words) / len(heard_words)
+        if overlap >= 0.8:
+            return True
+    return SequenceMatcher(None, heard, spoken).ratio() >= 0.82
 
 
 # Beast-mode spoken lines, EN/HI/TE. The toggle is deterministic (no Gemini), so
@@ -146,6 +169,8 @@ async def ws_chat(websocket: WebSocket) -> None:
     turn: str | None = None  # READ-ONLY trace: current voice turn id
     pending_navigation_destination: str | None = None
     pending_navigation_cancel = False
+    last_spoken_text = ""
+    last_spoken_at = 0.0
     owner_id = f"ws-{id(websocket)}"
     send_lock = asyncio.Lock()
 
@@ -156,16 +181,13 @@ async def ws_chat(websocket: WebSocket) -> None:
             await websocket.send_json(payload)
 
     async def send_navigation_guidance(text: str) -> None:
-        """Push simulator speech through the existing browser /tts playback path.
+        """Push navigation speech through the existing browser /tts playback path.
 
         Navigation updates happen outside normal Gemini turns. Always claim a
         fresh NAV-* turn after the dashboard is idle so guidance never reuses or
         preempts a conversation turn.
         """
-        nonlocal turn
-        if text == NAV_CLEAR_SIGNAL:
-            await send_json({"type": "navigation_clear"})
-            return
+        nonlocal turn, last_spoken_text, last_spoken_at
         while True:
             # A user turn wins over background guidance. Wait until its real
             # playback ends, then claim a fresh navigation-only turn.
@@ -183,6 +205,8 @@ async def ws_chat(websocket: WebSocket) -> None:
             trace.log("NAV CLAIM", guidance_turn, guidance=text)
             dashboard.transition(guidance_turn, "thinking", "thinking")
             turn = guidance_turn
+            last_spoken_text = text
+            last_spoken_at = time.monotonic()
             break
         await send_json({
             "type": "navigation_guidance",
@@ -250,23 +274,14 @@ async def ws_chat(websocket: WebSocket) -> None:
                         trace.log("NAV AUDIO END", turn, reason=msg.get("reason", "ended"))
                     trace.log("AUDIO ONENDED", turn, reason=msg.get("reason", "ended"))
                     trace.log("IDLE", turn)
-                    nav_finished_arrival = (
-                        turn.startswith("NAV-")
-                        and dashboard.snapshot().get("navigation", {}).get("status") == "arrived"
-                    )
                     if turn.startswith("NAV-"):
                         trace.log("NAV RELEASE", turn, reason=msg.get("reason", "ended"))
                     turn = None
-                    if nav_finished_arrival:
-                        await navigation.complete_arrival(send_navigation_guidance)
-                    elif pending_navigation_cancel:
+                    if pending_navigation_cancel:
                         pending_navigation_cancel = False
                         pending_navigation_destination = None
-                        await navigation.cancel(send_navigation_guidance)
                     elif pending_navigation_destination:
-                        destination = pending_navigation_destination
                         pending_navigation_destination = None
-                        await navigation.start(destination, send_navigation_guidance)
                 continue
             if mtype == "avatar":
                 # frontend-driven avatar (e.g. the auto-start pickup line) — set
@@ -274,12 +289,16 @@ async def ws_chat(websocket: WebSocket) -> None:
                 requested_turn = (msg.get("turn_id") or "").strip()
                 turn = requested_turn or trace.new_turn()
                 startup_emotion = (msg.get("emotion") or "thinking").strip()
+                startup_reply = msg.get("reply")
+                if startup_reply:
+                    last_spoken_text = str(startup_reply)
+                    last_spoken_at = time.monotonic()
                 dashboard.begin_turn(
                     turn,
                     owner_id,
                     emotion=startup_emotion,
-                    reply=msg.get("reply"),
-                    assistant_text=msg.get("reply"),
+                    reply=startup_reply,
+                    assistant_text=startup_reply,
                 )
                 dashboard.transition(turn, "thinking", startup_emotion)
                 continue
@@ -359,6 +378,31 @@ async def ws_chat(websocket: WebSocket) -> None:
                     trace.log("LISTENING END", ignored_turn, result="ignored")
                     turn = None
                     continue
+                if (
+                    time.monotonic() - last_spoken_at <= _SELF_ECHO_WINDOW_S
+                    and _is_self_echo_transcript(user_text, last_spoken_text)
+                ):
+                    _nav_log.info("VOICE_TEXT=%s", user_text)
+                    _nav_log.info("NAV_INTENT_DETECTED=false (transcript dropped: self-echo)")
+                    trace.mark_turn(False)
+                    ignored_turn = turn
+                    dashboard.transition(ignored_turn, "idle", "idle-default")
+                    await send_json({
+                        "type": "nav_debug",
+                        "transcript": user_text,
+                        "nav_intent": False,
+                        "action": None,
+                        "destination": None,
+                        "gps_connected": bool(mobile_gps.snapshot().get("connected")),
+                        "reason": "self_echo_filtered",
+                        "turn_id": ignored_turn,
+                    })
+                    await send_json({"type": "ignored", "text": user_text,
+                                               "reason": "self-echo filtered",
+                                               "turn_id": ignored_turn})
+                    trace.log("LISTENING END", ignored_turn, result="self_echo_filtered")
+                    turn = None
+                    continue
                 dashboard.transition(turn, "thinking", "thinking", user_text=user_text)
                 trace.log("THINKING START", turn)
                 await send_json({"type": "transcript", "text": user_text,
@@ -389,7 +433,7 @@ async def ws_chat(websocket: WebSocket) -> None:
             # ---- voice-navigation trace (Steps 1-4, 7) -----------------------
             _nav_log.info("VOICE_TEXT=%s", user_text)
 
-            # ---- mock navigation: store start intent; Gemini/TTS still win ----
+            # ---- real navigation: store start intent; Gemini/TTS still win ----
             nav_intent = bridge.detect_navigation_intent(user_text)
             _nav_log.info("NAV_INTENT_DETECTED=%s", "true" if nav_intent else "false")
             nav_destination = nav_intent.get("destination") if nav_intent else None
@@ -423,9 +467,9 @@ async def ws_chat(websocket: WebSocket) -> None:
                     trace.log("NAV PENDING", turn, destination=pending_navigation_destination)
                     # Phase 4B: compute the REAL route now (in the background) so
                     # the live map has a polyline by the time Bluye finishes the
-                    # spoken line. Independent of the mock panel simulator. The
-                    # supervisor wrapper makes a silent GPS/geocode/route failure
-                    # visible instead of dying inside a discarded task.
+                    # spoken line. The supervisor wrapper makes a silent
+                    # GPS/geocode/route failure visible instead of dying inside
+                    # a discarded task.
                     asyncio.create_task(
                         _supervised_route_start(pending_navigation_destination, turn)
                     )
@@ -436,6 +480,8 @@ async def ws_chat(websocket: WebSocket) -> None:
                 runtime.beast.set(True)
                 line = _beast_line(user_text, True)
                 dashboard.set(mode="beast_activation", user_text=user_text, reply=line, assistant_text=line)
+                last_spoken_text = line
+                last_spoken_at = time.monotonic()
                 await send_json({"type": "command", "command": "beast_activation", "mode": "beast", "say": line, "turn_id": turn})
                 dashboard.set(mode="beast")
                 continue
@@ -443,6 +489,8 @@ async def ws_chat(websocket: WebSocket) -> None:
                 runtime.beast.set(False)
                 line = _beast_line(user_text, False)
                 dashboard.set(mode="beast_deactivation", user_text=user_text, reply=line, assistant_text=line)
+                last_spoken_text = line
+                last_spoken_at = time.monotonic()
                 await send_json({"type": "command", "command": "beast_deactivation", "mode": "normal", "say": line, "turn_id": turn})
                 dashboard.set(mode="normal")
                 continue
@@ -495,6 +543,8 @@ async def ws_chat(websocket: WebSocket) -> None:
                 reply=reply,
                 assistant_text=reply,
             )
+            last_spoken_text = reply
+            last_spoken_at = time.monotonic()
             trace.log("REPLY READY", turn)
             await send_json({
                 "type": "done",

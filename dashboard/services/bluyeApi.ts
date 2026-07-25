@@ -21,6 +21,9 @@ export type Navigation = {
   eta: string;
   progress: number;
   current_segment: string;
+  polyline: [number, number][];
+  current_position: [number, number] | null;
+  destination_position: [number, number] | null;
 };
 
 export type Mode = "normal" | "beast" | "beast_activation" | "beast_deactivation";
@@ -128,6 +131,9 @@ export const DEFAULT_STATE: DashboardState = {
     eta: "",
     progress: 0,
     current_segment: "",
+    polyline: [],
+    current_position: null,
+    destination_position: null,
   },
 };
 
@@ -260,7 +266,34 @@ export type NavigationRoute = {
   progress: number; // 0..100
   polyline: [number, number][];
   bbox: [[number, number], [number, number]] | null;
-  steps?: { instruction: string; distance: number; duration: number; name: string }[];
+  steps?: {
+    instruction: string;
+    distance: number;
+    duration: number;
+    name: string;
+    wp_start?: number;
+    wp_end?: number;
+  }[];
+  raw_location?: [number, number] | null;
+  snapped_location?: [number, number] | null;
+  route_status?: "idle" | "navigating" | "off_route" | "arrived";
+  route_deviation_m?: number | null;
+  destination_distance_m?: number | null;
+  off_route?: boolean;
+  arrived?: boolean;
+  clarification?: {
+    active: boolean;
+    raw?: string;
+    prompt?: string;
+    options: {
+      index: number;
+      label: string;
+      latitude: number;
+      longitude: number;
+      confidence: number;
+      distance_km: number | null;
+    }[];
+  };
   last_update: number | null;
 };
 
@@ -279,8 +312,35 @@ const INACTIVE_ROUTE: NavigationRoute = {
   progress: 0,
   polyline: [],
   bbox: null,
+  raw_location: null,
+  snapped_location: null,
+  clarification: { active: false, options: [] },
   last_update: null,
 };
+
+export function navigationFromRoute(route: NavigationRoute | null): Navigation {
+  const active = !!route?.active;
+  const firstStep = route?.steps?.[0];
+  return {
+    status: active ? "navigating" : "idle",
+    destination: active ? route!.destination : "",
+    next_turn: active ? route!.next_instruction : "",
+    distance: active ? route!.distance : "",
+    road: active ? firstStep?.name ?? "" : "",
+    remaining: active ? route!.distance : "",
+    eta: active ? route!.eta : "",
+    progress: active ? route!.progress : 0,
+    current_segment: active ? firstStep?.name || route!.destination : "",
+    polyline: active ? route!.polyline : [],
+    current_position: active ? route!.raw_location ?? route!.snapped_location ?? null : null,
+    destination_position:
+      active &&
+      typeof route!.destination_lat === "number" &&
+      typeof route!.destination_lon === "number"
+        ? [route!.destination_lat, route!.destination_lon]
+        : null,
+  };
+}
 
 /**
  * Poll the active navigation route every intervalMs (default 1s per Phase 4B).
@@ -312,6 +372,35 @@ export function pollNavigationRoute(
   return () => {
     stopped = true;
   };
+}
+
+/**
+ * Stop the active route (DELETE /api/navigation/route). Used by the on-screen
+ * "End" control in the full-screen navigation view. Best-effort: a failure is
+ * swallowed because the 1s poll will keep reflecting the true backend state.
+ */
+export async function clearNavigationRoute(base?: string): Promise<void> {
+  try {
+    await fetch((base ?? API_BASE) + NAVIGATION_ROUTE_PATH, { method: "DELETE" });
+  } catch {
+    /* ignore — poll reconciles state */
+  }
+}
+
+/**
+ * Pick a clarification option ("which Mehfil Hotel?") by its index. The backend
+ * routes to that place and the 1s poll then flips the map to the live route.
+ */
+export async function chooseClarification(index: number, base?: string): Promise<void> {
+  try {
+    await fetch((base ?? API_BASE) + "/api/navigation/clarification", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ index }),
+    });
+  } catch {
+    /* ignore — poll reconciles state */
+  }
 }
 
 // ---- realtime: WS /ws/dashboard (primary) + REST recovery -------------------

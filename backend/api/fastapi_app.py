@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import os
 
-from fastapi import FastAPI, File, Response, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import (
+    FastAPI, File, HTTPException, Response, UploadFile, WebSocket, WebSocketDisconnect,
+)
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -30,6 +32,7 @@ from api import bridge, runtime, trace
 from api.dashboard import dashboard
 from api.mobile_gps import mobile_gps, ws_mobile
 from api.websocket import ws_chat
+from navigation import clarification_agent, personal_places
 from navigation.route_manager import route_manager
 
 _HERE = os.path.dirname(__file__)
@@ -39,6 +42,18 @@ class NavigationTestRequest(BaseModel):
     """Body for the temporary POST /api/navigation/test debug endpoint."""
 
     destination: str = Field(..., min_length=1, description="Place to route to")
+
+
+class PersonalPlaceRequest(BaseModel):
+    """Body for PUT /api/navigation/places/{slot} — a saved place (V4)."""
+
+    name: str = Field("", description="Display label, e.g. 'Home'")
+    latitude: float = Field(..., ge=-90, le=90)
+    longitude: float = Field(..., ge=-180, le=180)
+
+
+class ClarificationChoiceRequest(BaseModel):
+    index: int = Field(..., ge=0, description="Clarification option index")
 
 
 async def ws_dashboard(ws: WebSocket) -> None:
@@ -105,6 +120,7 @@ def create_app() -> FastAPI:
         trace.init("WebSocket")
         trace.init("MobileGPS")
         asyncio.create_task(dashboard.run_watchdog())
+        asyncio.create_task(route_manager.run_monitoring_loop())
 
     @app.on_event("shutdown")
     async def _trace_summary() -> None:
@@ -209,11 +225,64 @@ def create_app() -> FastAPI:
         return mobile_gps.snapshot()
 
     @app.get("/api/navigation/route")
-    def navigation_route():
+    def navigation_route(response: Response):
         """Active real route (Phase 4B): polyline, ETA, remaining distance, next
         instruction — computed live against the phone's latest GPS fix. `active`
-        is False when no route is set. The ORS key is never exposed here."""
+        is False when no route is set. The ORS key is never exposed here.
+
+        Always the LIVE navigation_state snapshot — never a stale/cached route.
+        Explicit no-store headers stop any browser/proxy from serving an old
+        route after the destination changes (STEP 4)."""
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+        response.headers["Pragma"] = "no-cache"
+        snap = route_manager.snapshot()
+        snap["clarification"] = clarification_agent.snapshot()
+        return snap
+
+    @app.delete("/api/navigation/route")
+    def navigation_route_clear(response: Response):
+        """Clear the active route. Used by voice 'stop navigation' and QA/manual
+        recovery so stale in-memory routes never keep the dashboard nav UI open."""
+        route_manager.stop()
+        clarification_agent.clear()
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+        response.headers["Pragma"] = "no-cache"
         return route_manager.snapshot()
+
+    @app.get("/api/navigation/clarification")
+    def navigation_clarification():
+        return clarification_agent.snapshot()
+
+    @app.post("/api/navigation/clarification")
+    async def navigation_choose_clarification(req: ClarificationChoiceRequest):
+        geo = clarification_agent.choose(req.index)
+        if geo is None:
+            raise HTTPException(status_code=404, detail="No clarification option found")
+        clarification_agent.clear()
+        started = await route_manager.start_geocoded(geo.display_name, geo)
+        return {"started": started, **route_manager.snapshot()}
+
+    # ---- Personal places (V4, STEP 7): backend storage + APIs, no dashboard ----
+    @app.get("/api/navigation/places")
+    def navigation_places():
+        """All saved personal places (Home / Office / Gym / Favourite Cafe)."""
+        return {"slots": list(personal_places.SLOTS), "places": personal_places.get_all()}
+
+    @app.put("/api/navigation/places/{slot}")
+    def navigation_set_place(slot: str, req: PersonalPlaceRequest):
+        """Create/replace a saved place. 400 if the slot name is unknown."""
+        try:
+            record = personal_places.set_place(
+                slot, req.name, req.latitude, req.longitude)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {"slot": personal_places._normalise_slot(slot), "place": record}
+
+    @app.delete("/api/navigation/places/{slot}")
+    def navigation_delete_place(slot: str):
+        """Remove a saved place. `removed` is False if it wasn't set."""
+        return {"slot": personal_places._normalise_slot(slot),
+                "removed": personal_places.delete(slot)}
 
     @app.post("/api/navigation/test")
     async def navigation_test(req: NavigationTestRequest):
@@ -222,8 +291,8 @@ def create_app() -> FastAPI:
         (ROUTE_START_REQUEST -> GPS_CONNECTED -> ROUTE_GEOCODE -> ROUTE_CREATED |
         ROUTE_FAILED reason=...) fire identically. Returns whether the route
         activated plus the live route snapshot (active/polyline/eta/steps)."""
-        started = await route_manager.start(req.destination)
-        return {"started": bool(started), **route_manager.snapshot()}
+        started, timings = await route_manager.start_profiled(req.destination)
+        return {"started": bool(started), "timings": timings, **route_manager.snapshot()}
 
     # Streaming voice/chat WebSocket (desktop-speed sentence streaming + audio STT).
     app.add_api_websocket_route("/ws/chat", ws_chat)

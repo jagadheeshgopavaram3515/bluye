@@ -16,6 +16,8 @@ import threading
 import time
 from dataclasses import dataclass, field
 
+from assistant import config
+
 
 # ---- value objects ----------------------------------------------------------
 @dataclass(frozen=True)
@@ -52,6 +54,11 @@ class Route:
     steps: list[RouteStep]
     bbox: tuple[float, float, float, float]  # (south, west, north, east)
     cumulative: list[float] = field(default_factory=list)  # geometric meters to each vertex
+    # Map matching (Bluye V2): the raw GPS fix and the road-snapped origin the
+    # route was actually calculated from. origin_snapped == origin_raw when
+    # snapping was unavailable or rejected. Both are (lat, lon) or None.
+    origin_raw: tuple[float, float] | None = None
+    origin_snapped: tuple[float, float] | None = None
 
     @property
     def geom_length(self) -> float:
@@ -109,6 +116,13 @@ def _idle_snapshot() -> dict:
         "polyline": [],
         "bbox": None,
         "steps": [],
+        "raw_location": None,
+        "snapped_location": None,
+        "route_status": "idle",
+        "route_deviation_m": None,
+        "destination_distance_m": None,
+        "off_route": False,
+        "arrived": False,
         "last_update": None,
     }
 
@@ -150,15 +164,26 @@ class NavigationState:
         remaining = total
         progress = 0.0
         near_idx = 0
+        route_deviation_m = None
+        destination_distance_m = None
+        arrived = False
+        off_route = False
 
         lat = (current_gps or {}).get("latitude")
         lon = (current_gps or {}).get("longitude")
         connected = bool((current_gps or {}).get("connected"))
         if connected and isinstance(lat, (int, float)) and isinstance(lon, (int, float)):
-            near_idx = self._nearest_index(route, lat, lon)
+            near_idx, route_deviation_m = self._nearest_index_and_distance(route, lat, lon)
             done = route.cumulative[near_idx] if route.cumulative else 0.0
             remaining = max(total - done, 0.0)
             progress = (done / total * 100.0) if total > 0 else 0.0
+            destination_distance_m = haversine(lat, lon, route.destination_lat, route.destination_lon)
+            arrived = destination_distance_m <= config.NAVIGATION_ARRIVAL_RADIUS_M
+            off_route = (
+                route_deviation_m is not None
+                and route_deviation_m >= config.NAVIGATION_OFF_ROUTE_M
+                and not arrived
+            )
 
         remaining = max(0.0, min(remaining, total))
         progress = max(0.0, min(progress, 100.0))
@@ -189,20 +214,36 @@ class NavigationState:
                     "distance": s.distance,
                     "duration": s.duration,
                     "name": s.name,
+                    "wp_start": s.wp_start,
+                    "wp_end": s.wp_end,
                 }
                 for s in route.steps
             ],
+            # Map matching (Bluye V2): the raw GPS marker position and the
+            # road-snapped origin the polyline starts from. Additive — the blue
+            # marker still tracks live GPS; these just expose both explicitly.
+            "raw_location": list(route.origin_raw) if route.origin_raw else None,
+            "snapped_location": list(route.origin_snapped) if route.origin_snapped else None,
+            "route_status": "arrived" if arrived else ("off_route" if off_route else "navigating"),
+            "route_deviation_m": round(route_deviation_m, 1) if route_deviation_m is not None else None,
+            "destination_distance_m": round(destination_distance_m, 1) if destination_distance_m is not None else None,
+            "off_route": off_route,
+            "arrived": arrived,
             "last_update": last_update,
         }
 
     @staticmethod
     def _nearest_index(route: Route, lat: float, lon: float) -> int:
+        return NavigationState._nearest_index_and_distance(route, lat, lon)[0]
+
+    @staticmethod
+    def _nearest_index_and_distance(route: Route, lat: float, lon: float) -> tuple[int, float]:
         best_i, best_d = 0, float("inf")
         for i, (vlat, vlon) in enumerate(route.polyline):
             d = haversine(lat, lon, vlat, vlon)
             if d < best_d:
                 best_d, best_i = d, i
-        return best_i
+        return best_i, best_d
 
     @staticmethod
     def _next_instruction(route: Route, near_idx: int) -> str:

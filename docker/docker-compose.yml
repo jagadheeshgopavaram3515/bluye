@@ -17,6 +17,7 @@ services:
       MEMORY_EMBED_BACKEND: hash
       BLUYE_API_HOST: 0.0.0.0
       BLUYE_API_PORT: "8080"
+      TZ: Asia/Kolkata                  # rider-local clock so navigation ETA is IST, not UTC
     volumes:
       - ../data:/app/data               # persist Bluye's brain + logs across restarts
       - ../backend/models:/app/backend/models:ro
@@ -35,8 +36,8 @@ services:
 
   dashboard:
     build:
-      context: ..
-      dockerfile: dashboard/Dockerfile
+      context: ../dashboard
+      dockerfile: Dockerfile
       args:
         NEXT_PUBLIC_BLUYE_API: ${NEXT_PUBLIC_BLUYE_API:-http://localhost:8080}
         NEXT_PUBLIC_STATE_PATH: ${NEXT_PUBLIC_STATE_PATH:-/api/dashboard/state}

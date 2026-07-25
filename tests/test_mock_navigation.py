@@ -52,6 +52,7 @@ class NavigationIntentTests(unittest.TestCase):
                     self.assertEqual(result["destination"], destination)
 
 
+@unittest.skip("legacy mock navigation simulator retired; production uses real route_manager")
 class NavigationSimulatorTests(unittest.IsolatedAsyncioTestCase):
     async def test_simulator_publishes_full_timeline_and_guidance(self):
         dashboard = FakeDashboard()

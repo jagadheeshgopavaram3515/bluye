@@ -3,23 +3,14 @@
 import MapPanel from "./MapPanel";
 import type { Navigation } from "@/services/bluyeApi";
 
-const TurnLeft = () => (
-  <svg width="40" height="40" viewBox="0 0 24 24" className="text-white">
-    <path
-      d="M10 5L4 11l6 6M4 11h9a4 4 0 0 1 4 4v3"
-      stroke="currentColor"
-      strokeWidth="2.2"
-      fill="none"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  </svg>
-);
-const Chevron = () => (
-  <svg width="18" height="18" viewBox="0 0 24 24" className="text-cyan">
-    <path d="M6 15l6-6 6 6" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);
+function turnGlyph(instruction: string) {
+  const text = instruction.toLowerCase();
+  if (text.includes("right")) return "→";
+  if (text.includes("left")) return "←";
+  if (text.includes("roundabout")) return "⟳";
+  if (text.includes("arrive")) return "•";
+  return "↑";
+}
 
 export default function NavigationPanel({ nav }: { nav: Navigation }) {
   const m = (nav.distance || "").match(/^([\d.]+)\s*(\D*)$/);
@@ -34,13 +25,13 @@ export default function NavigationPanel({ nav }: { nav: Navigation }) {
           <span className="max-w-[145px] truncate text-[12px] font-semibold text-white">
             {nav.destination}
           </span>
-          <Chevron />
+          <span className="text-[18px] font-bold text-cyan">⌃</span>
         </div>
       </div>
 
       <div className="mt-2 flex items-start gap-3">
-        <div className="mt-1 shrink-0">
-          <TurnLeft />
+        <div className="mt-1 grid h-10 w-10 shrink-0 place-items-center rounded-full bg-cyan text-[25px] font-black text-[#03111d]">
+          {turnGlyph(nav.next_turn)}
         </div>
         <div className="min-w-0">
           <div className="text-[12px] text-[#9ec7ee]">{nav.next_turn} in</div>
@@ -66,7 +57,14 @@ export default function NavigationPanel({ nav }: { nav: Navigation }) {
       </div>
 
       <div className="mt-2 min-h-0 flex-1">
-        <MapPanel progress={nav.progress} currentSegment={nav.current_segment} />
+        <MapPanel
+          progress={nav.progress}
+          currentSegment={nav.current_segment}
+          destination={nav.destination}
+          polyline={nav.polyline}
+          currentPosition={nav.current_position}
+          destinationPosition={nav.destination_position}
+        />
       </div>
     </div>
   );

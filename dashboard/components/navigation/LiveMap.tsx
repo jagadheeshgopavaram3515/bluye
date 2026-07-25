@@ -1,33 +1,17 @@
 "use client";
 
-/**
- * LiveMap — Phase 4A live phone GPS + Phase 4B real route drawing.
- *
- * Shows OpenStreetMap tiles with the phone's current position (marker + accuracy
- * circle), and, when a route is active, draws the calculated polyline, the
- * destination marker, and an info panel (ETA / remaining distance / next turn).
- *
- * Data sources (both polled once a second):
- *   GET /api/mobile/location    — live GPS (Phase 4A)
- *   GET /api/navigation/route   — active route (Phase 4B)
- *
- * NO routing happens here — the backend owns geocoding + OpenRouteService and the
- * key never reaches the browser. This component only visualizes.
- *
- * Leaflet touches `window`, so this component must never be server-rendered.
- * Load it via next/dynamic with { ssr: false } (see app/map/page.tsx).
- * The markers are SVG CircleMarkers (not Leaflet image markers) so we don't
- * depend on Leaflet's default marker PNGs, which 404 under bundlers.
- */
 import "leaflet/dist/leaflet.css";
 
-import { useEffect, useRef, useState } from "react";
+import L from "leaflet";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   Circle,
   CircleMarker,
   MapContainer,
+  Marker,
   Polyline,
   TileLayer,
+  ZoomControl,
   useMap,
 } from "react-leaflet";
 import {
@@ -37,124 +21,334 @@ import {
   type NavigationRoute,
 } from "@/services/bluyeApi";
 
-// Neutral starting view (Hyderabad) shown behind the "waiting" overlay until the
-// first real fix arrives and we recenter.
 const FALLBACK_CENTER: [number, number] = [17.385, 78.4867];
-const FALLBACK_ZOOM = 13;
-const FIRST_FIX_ZOOM = 17;
+const IDLE_ZOOM = 15;
+const MOVE_MS = 850;
+const CAMERA_MIN_MS = 700;
+const ROUTE_LOOKAHEAD_M = 220;
 
-function hasFix(loc: MobileLocation): loc is MobileLocation & {
+function hasFix(loc: MobileLocation | null): loc is MobileLocation & {
   latitude: number;
   longitude: number;
 } {
-  return (
-    loc.connected &&
-    typeof loc.latitude === "number" &&
-    typeof loc.longitude === "number"
-  );
+  return !!loc?.connected && typeof loc.latitude === "number" && typeof loc.longitude === "number";
 }
 
-/**
- * Follows the live position: zoom-in + center on the first fix, then gently pan
- * to keep the marker in view on every later fix. While a route is active we let
- * FitRoute own the view instead, so the whole route stays framed.
- */
-function FollowPosition({
+function formatMeters(value?: number | null): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "";
+  if (value >= 1000) return `${(value / 1000).toFixed(1)} km`;
+  return `${Math.max(10, Math.round(value / 10) * 10)} m`;
+}
+
+function formatSpeed(speed?: number | null): string {
+  if (typeof speed !== "number" || !Number.isFinite(speed)) return "--";
+  return `${Math.max(0, Math.round(speed * 3.6))} km/h`;
+}
+
+function routeKey(route: NavigationRoute | null) {
+  if (!route?.active) return "idle";
+  return `${route.destination}:${route.polyline.length}:${route.last_update ?? 0}`;
+}
+
+function haversineMeters(a: [number, number], b: [number, number]) {
+  const r = 6371000;
+  const p1 = (a[0] * Math.PI) / 180;
+  const p2 = (b[0] * Math.PI) / 180;
+  const dp = ((b[0] - a[0]) * Math.PI) / 180;
+  const dl = ((b[1] - a[1]) * Math.PI) / 180;
+  const h =
+    Math.sin(dp / 2) * Math.sin(dp / 2) +
+    Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) * Math.sin(dl / 2);
+  return 2 * r * Math.asin(Math.sqrt(h));
+}
+
+function nearestRouteIndex(route: [number, number][], pos: [number, number] | null) {
+  if (!pos || route.length === 0) return 0;
+  let best = 0;
+  let bestD = Infinity;
+  for (let i = 0; i < route.length; i += 1) {
+    const d = haversineMeters(pos, route[i]);
+    if (d < bestD) {
+      bestD = d;
+      best = i;
+    }
+  }
+  return best;
+}
+
+function routePointAhead(route: NavigationRoute | null, pos: [number, number] | null, meters = ROUTE_LOOKAHEAD_M) {
+  if (!route?.active || !pos || route.polyline.length < 2) return pos;
+  let idx = nearestRouteIndex(route.polyline, pos);
+  let remaining = meters;
+  while (idx < route.polyline.length - 1) {
+    const from = route.polyline[idx];
+    const to = route.polyline[idx + 1];
+    const seg = haversineMeters(from, to);
+    if (seg >= remaining) {
+      const t = seg <= 0 ? 0 : remaining / seg;
+      return [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t] as [number, number];
+    }
+    remaining -= seg;
+    idx += 1;
+  }
+  return route.polyline[route.polyline.length - 1];
+}
+
+function distanceToNextManeuver(route: NavigationRoute | null, position: [number, number] | null) {
+  if (!route?.active || !position || !route.polyline.length) return null;
+  const idx = nearestRouteIndex(route.polyline, position);
+  const step = route.steps?.find((s) => typeof s.wp_end === "number" && s.wp_end >= idx);
+  const end = typeof step?.wp_end === "number" ? route.polyline[Math.min(step.wp_end, route.polyline.length - 1)] : null;
+  return end ? haversineMeters(position, end) : step?.distance ?? null;
+}
+
+function activeStep(route: NavigationRoute | null, position: [number, number] | null) {
+  if (!route?.active || !route.steps?.length || !position) return route?.steps?.[0];
+  const idx = nearestRouteIndex(route.polyline, position);
+  return route.steps.find((s) => typeof s.wp_end === "number" && s.wp_end >= idx) ?? route.steps[route.steps.length - 1];
+}
+
+function navigationZoom(route: NavigationRoute | null, position: [number, number] | null, speed: number | null) {
+  const next = distanceToNextManeuver(route, position);
+  const kmh = typeof speed === "number" ? speed * 3.6 : 0;
+  const instruction = (route?.next_instruction || "").toLowerCase();
+  if (route?.off_route) return 17;
+  if (instruction.includes("roundabout")) return 19;
+  if (typeof next === "number" && next <= 90) return 19;
+  if (typeof next === "number" && next <= 260) return 18.5;
+  if (kmh >= 75) return 16.8;
+  if (kmh >= 45) return 17.5;
+  return 18;
+}
+
+function maneuverLabel(instruction: string) {
+  const text = instruction.toLowerCase();
+  if (text.includes("right")) return "RIGHT TURN";
+  if (text.includes("left")) return "LEFT TURN";
+  if (text.includes("roundabout")) return "ROUNDABOUT";
+  if (text.includes("arrive")) return "ARRIVE";
+  if (text.includes("u-turn") || text.includes("uturn")) return "U-TURN";
+  return "CONTINUE";
+}
+
+function maneuverClass(instruction: string) {
+  const text = instruction.toLowerCase();
+  if (text.includes("right")) return "turn-right";
+  if (text.includes("left")) return "turn-left";
+  if (text.includes("roundabout")) return "roundabout";
+  if (text.includes("arrive")) return "arrive";
+  return "straight";
+}
+
+function motorcycleIcon(heading: number) {
+  return L.divIcon({
+    className: "bluye-moto-marker",
+    iconSize: [64, 64],
+    iconAnchor: [32, 32],
+    html: `<div class="bluye-moto-bearing" style="--heading:${heading}deg"><div class="bluye-moto-focus"></div><div class="bluye-moto-arrow"></div><div class="bluye-moto-core"></div></div>`,
+  });
+}
+
+const destinationIcon = L.divIcon({
+  className: "bluye-destination-marker",
+  iconSize: [34, 44],
+  iconAnchor: [17, 42],
+  html: `<div class="bluye-dest-pin"><div></div></div>`,
+});
+
+function SmoothRiderMarker({ position, heading }: { position: [number, number] | null; heading: number }) {
+  const markerRef = useRef<L.Marker | null>(null);
+  const currentRef = useRef<[number, number] | null>(position);
+  const rafRef = useRef<number | null>(null);
+  const icon = useMemo(() => motorcycleIcon(heading), [heading]);
+
+  useEffect(() => {
+    const marker = markerRef.current;
+    if (!marker || !position) return;
+    const from = currentRef.current ?? position;
+    const to = position;
+    const started = performance.now();
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    const frame = (now: number) => {
+      const t = Math.min(1, (now - started) / MOVE_MS);
+      const eased = 1 - Math.pow(1 - t, 3);
+      marker.setLatLng([from[0] + (to[0] - from[0]) * eased, from[1] + (to[1] - from[1]) * eased]);
+      if (t < 1) rafRef.current = requestAnimationFrame(frame);
+      else currentRef.current = to;
+    };
+    rafRef.current = requestAnimationFrame(frame);
+    return () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    };
+  }, [position]);
+
+  if (!position) return null;
+  return <Marker ref={markerRef} position={position} icon={icon} zIndexOffset={1200} />;
+}
+
+function NavigationCamera({
   position,
-  paused,
+  heading,
+  navigating,
+  route,
+  speed,
 }: {
   position: [number, number] | null;
-  paused: boolean;
+  heading: number;
+  navigating: boolean;
+  route: NavigationRoute | null;
+  speed: number | null;
 }) {
   const map = useMap();
+  const lastMoveAt = useRef(0);
+  const lastRouteKey = useRef("");
   const centeredOnce = useRef(false);
 
   useEffect(() => {
-    if (!position || paused) return;
+    if (!position) return;
+    const now = performance.now();
+    if (navigating && now - lastMoveAt.current < CAMERA_MIN_MS) return;
+    lastMoveAt.current = now;
+
+    if (navigating) {
+      const zoom = navigationZoom(route, position, speed);
+      const ahead = routePointAhead(route, position, ROUTE_LOOKAHEAD_M);
+      const focus: [number, number] = ahead
+        ? [position[0] * 0.35 + ahead[0] * 0.65, position[1] * 0.35 + ahead[1] * 0.65]
+        : position;
+      const riderPoint = map.project(position, zoom);
+      const focusPoint = map.project(focus, zoom);
+      const leadX = (focusPoint.x - riderPoint.x) * 0.35;
+      const leadY = (focusPoint.y - riderPoint.y) * 0.35;
+      const screenOffsetY = Math.max(150, Math.min(250, map.getSize().y * 0.22));
+      const target = map.unproject([riderPoint.x + leadX, riderPoint.y + leadY - screenOffsetY], zoom);
+      map.flyTo(target, zoom, { animate: true, duration: 0.75, easeLinearity: 0.18 });
+      return;
+    }
+
     if (!centeredOnce.current) {
       centeredOnce.current = true;
-      map.setView(position, FIRST_FIX_ZOOM);
+      map.setView(position, IDLE_ZOOM, { animate: true });
     } else {
-      map.panTo(position);
+      map.panTo(position, { animate: true, duration: 0.65 });
     }
-  }, [map, position, paused]);
-
-  return null;
-}
-
-/** Fit the map to a route's bounding box once, when a new route arrives. */
-function FitRoute({ route }: { route: NavigationRoute }) {
-  const map = useMap();
-  const lastKey = useRef<string>("");
+  }, [heading, map, navigating, position, route, speed]);
 
   useEffect(() => {
-    if (!route.active || !route.bbox) return;
-    const key = `${route.destination}:${route.polyline.length}`;
-    if (key === lastKey.current) return;
-    lastKey.current = key;
-    map.fitBounds(route.bbox, { padding: [40, 40] });
-  }, [map, route]);
+    if (!route?.active || !route.bbox || position) return;
+    const key = routeKey(route);
+    if (key === lastRouteKey.current) return;
+    lastRouteKey.current = key;
+    map.fitBounds(route.bbox, { padding: [80, 80], animate: true });
+  }, [map, position, route]);
 
   return null;
 }
 
-function StatusPill({ connected }: { connected: boolean }) {
+function StatusPill({ connected, accuracy }: { connected: boolean; accuracy: number | null }) {
+  const weak = connected && typeof accuracy === "number" && accuracy > 35;
   return (
-    <div className="pointer-events-none absolute right-3 top-3 z-[1000]">
-      <span
-        className={
-          "flex items-center gap-2 rounded-full px-3 py-1 text-[12px] font-semibold shadow-lg backdrop-blur " +
-          (connected
-            ? "bg-emerald-500/90 text-white"
-            : "bg-amber-500/90 text-black")
-        }
-      >
-        <span
-          className={
-            "h-2 w-2 rounded-full " +
-            (connected ? "bg-white" : "bg-black/70 animate-pulse")
-          }
-        />
-        {connected ? "Phone connected" : "Waiting for GPS"}
+    <div className="pointer-events-none absolute right-4 top-4 z-[1000]">
+      <span className={`bluye-nav-pill ${connected && !weak ? "is-good" : "is-warn"}`}>
+        <span />
+        {connected ? (weak ? "GPS weak" : "GPS live") : "Waiting for GPS"}
       </span>
     </div>
   );
 }
 
-/** Bottom overlay: destination + ETA/distance + next turn (Phase 4B). */
-function RouteInfo({ route }: { route: NavigationRoute }) {
+function Compass({ heading }: { heading: number }) {
   return (
-    <div className="pointer-events-none absolute inset-x-3 bottom-3 z-[1000]">
-      <div className="mx-auto max-w-[520px] rounded-2xl border border-cyan/20 bg-[#0b1a30]/90 px-5 py-3 text-white shadow-xl backdrop-blur">
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-[12px] font-semibold tracking-[0.2em] text-cyan">
-            NAVIGATION
-          </span>
-          <span className="max-w-[280px] truncate text-[13px] font-semibold">
-            {route.destination}
-          </span>
+    <div className="pointer-events-none absolute right-4 top-16 z-[1000] grid h-12 w-12 place-items-center rounded-full border border-white/15 bg-[#07111f]/82 text-white shadow-xl backdrop-blur">
+      <div className="text-[11px] font-black" style={{ transform: `rotate(${-heading}deg)` }}>
+        N
+      </div>
+    </div>
+  );
+}
+
+function ManeuverIcon({ instruction }: { instruction: string }) {
+  return (
+    <div className={`bluye-turn-icon ${maneuverClass(instruction)}`}>
+      <span />
+    </div>
+  );
+}
+
+function NavigationHeader({
+  route,
+  speed,
+  accuracy,
+}: {
+  route: NavigationRoute;
+  speed: number | null;
+  accuracy: number | null;
+}) {
+  return (
+    <div className="pointer-events-none absolute left-4 right-20 top-4 z-[1000]">
+      <div className="bluye-nav-header">
+        <div className="min-w-0">
+          <div className="truncate text-[13px] font-bold uppercase tracking-[0.08em] text-[#82b7df]">Navigating to</div>
+          <div className="truncate text-[22px] font-black leading-tight text-white">{route.destination}</div>
         </div>
-        {route.next_instruction && (
-          <div className="mt-1 truncate text-[14px] font-semibold">
-            {route.next_instruction}
+        <div className="grid grid-cols-3 gap-3 text-right">
+          <Metric label="ETA" value={route.eta || "--"} />
+          <Metric label="Left" value={route.distance || "--"} />
+          <Metric label="Speed" value={formatSpeed(speed)} />
+        </div>
+        <div className="hidden text-right md:block">
+          <div className="text-[11px] font-bold uppercase text-[#82b7df]">GPS</div>
+          <div className="text-[16px] font-black text-white">{typeof accuracy === "number" ? `${accuracy.toFixed(0)} m` : "--"}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Metric({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <div className="text-[11px] font-bold uppercase text-[#82b7df]">{label}</div>
+      <div className="text-[17px] font-black text-white">{value}</div>
+    </div>
+  );
+}
+
+function RouteCard({
+  route,
+  position,
+}: {
+  route: NavigationRoute;
+  position: [number, number] | null;
+}) {
+  const step = activeStep(route, position);
+  const nextDistance = formatMeters(distanceToNextManeuver(route, position) ?? step?.distance);
+  const street = step?.name || route.destination;
+  const label = maneuverLabel(route.next_instruction || step?.instruction || "");
+
+  return (
+    <div className="pointer-events-none absolute inset-x-4 bottom-4 z-[1000]">
+      <div className="bluye-maneuver-card mx-auto max-w-[820px]">
+        <div className="flex items-center gap-5 px-5 py-4">
+          <ManeuverIcon instruction={route.next_instruction || step?.instruction || ""} />
+          <div className="min-w-0 flex-1">
+            <div className="text-[13px] font-black uppercase tracking-[0.1em] text-[#8bcdf5]">{label}</div>
+            <div className="mt-1 truncate text-[34px] font-black leading-none text-white">
+              {nextDistance || "Continue"}
+            </div>
+            <div className="mt-2 truncate text-[18px] font-bold text-[#bedfff]">
+              {route.next_instruction || "Continue"} {street ? `onto ${street}` : ""}
+            </div>
           </div>
-        )}
-        <div className="mt-1 flex items-center gap-4 text-[13px] text-[#9ec7ee]">
-          <span>
-            <span className="font-semibold text-white">{route.distance}</span> left
-          </span>
-          {route.eta && (
-            <span>
-              ETA <span className="font-semibold text-white">{route.eta}</span>
-            </span>
-          )}
-          {route.duration && (
-            <span className="text-[#6f93b8]">{route.duration} total</span>
-          )}
+          <div className="hidden min-w-[130px] text-right sm:block">
+            <div className="text-[12px] font-bold uppercase text-[#82b7df]">Arrival</div>
+            <div className="text-[24px] font-black text-white">{route.eta || "--"}</div>
+            <div className="mt-1 text-[14px] font-bold text-[#bedfff]">{route.distance || "--"} left</div>
+          </div>
         </div>
-        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/10">
+        <div className="h-2 bg-white/10">
           <div
-            className="h-full rounded-full bg-cyan transition-[width] duration-700 ease-out"
+            className="h-full rounded-r-full bg-[#35d6ff] transition-[width] duration-700 ease-out"
             style={{ width: `${Math.max(0, Math.min(100, route.progress))}%` }}
           />
         </div>
@@ -163,109 +357,253 @@ function RouteInfo({ route }: { route: NavigationRoute }) {
   );
 }
 
-export default function LiveMap() {
+function BottomInfoPanel({
+  route,
+  position,
+}: {
+  route: NavigationRoute;
+  position: [number, number] | null;
+}) {
+  const step = activeStep(route, position);
+  return (
+    <div className="pointer-events-none absolute bottom-[152px] left-4 z-[1000] hidden w-[300px] md:block">
+      <div className="bluye-nav-bottom">
+        <Metric label="Current road" value={step?.name || "Route"} />
+        <Metric label="Travel time" value={route.duration || "--"} />
+        <Metric label="Status" value={route.route_status === "off_route" ? "Off route" : "On route"} />
+      </div>
+    </div>
+  );
+}
+
+// ---- Compact overlays: used when LiveMap is embedded in the dashboard's
+// right-side panel (not full-screen). Slim header + next-turn strip so the map
+// stays glanceable in a ~500px box while the rest of the cluster is visible.
+function CompactHeader({ route }: { route: NavigationRoute }) {
+  return (
+    <div className="pointer-events-none absolute left-2 right-12 top-2 z-[1000]">
+      <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#07111f]/85 px-3 py-2 backdrop-blur">
+        <div className="min-w-0">
+          <div className="text-[9px] font-bold uppercase tracking-[0.12em] text-[#82b7df]">Navigating to</div>
+          <div className="truncate text-[15px] font-black leading-tight text-white">{route.destination}</div>
+        </div>
+        <div className="shrink-0 text-right">
+          <div className="text-[16px] font-black leading-none text-white">{route.eta || "--"}</div>
+          <div className="mt-0.5 text-[11px] font-bold text-[#bedfff]">{route.distance || "--"}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CompactManeuver({
+  route,
+  position,
+}: {
+  route: NavigationRoute;
+  position: [number, number] | null;
+}) {
+  const step = activeStep(route, position);
+  const nextDistance = formatMeters(distanceToNextManeuver(route, position) ?? step?.distance);
+  const street = step?.name || route.destination;
+  return (
+    <div className="pointer-events-none absolute inset-x-2 bottom-2 z-[1000]">
+      <div className="bluye-maneuver-card flex items-center gap-3 px-3 py-2">
+        <div className="scale-90"><ManeuverIcon instruction={route.next_instruction || step?.instruction || ""} /></div>
+        <div className="min-w-0 flex-1">
+          <div className="text-[22px] font-black leading-none text-white">{nextDistance || "Continue"}</div>
+          <div className="mt-1 truncate text-[12px] font-bold text-[#bedfff]">
+            {route.next_instruction || "Continue"} {street ? `onto ${street}` : ""}
+          </div>
+        </div>
+      </div>
+      <div className="mx-1 mt-1 h-1.5 overflow-hidden rounded-full bg-white/10">
+        <div
+          className="h-full rounded-full bg-[#35d6ff] transition-[width] duration-700 ease-out"
+          style={{ width: `${Math.max(0, Math.min(100, route.progress))}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function NavBanner({ route, connected }: { route: NavigationRoute | null; connected: boolean }) {
+  const [message, setMessage] = useState("");
+  const lastKey = useRef("");
+  const lastStatus = useRef("");
+
+  useEffect(() => {
+    let next = "";
+    const key = routeKey(route);
+    if (!connected) next = "GPS signal lost";
+    else if (route?.arrived) next = "Destination reached";
+    else if (route?.off_route) next = "Recalculating route...";
+    else if (route?.active && key !== lastKey.current && lastKey.current) next = "Route updated";
+    else if (route?.active && lastStatus.current === "off_route" && route.route_status === "navigating") next = "Back on route";
+
+    lastKey.current = key;
+    lastStatus.current = route?.route_status || "";
+    if (!next) return;
+    setMessage(next);
+    const timer = window.setTimeout(() => setMessage(""), 2600);
+    return () => window.clearTimeout(timer);
+  }, [connected, route]);
+
+  if (!message) return null;
+  return (
+    <div className="pointer-events-none absolute left-1/2 top-[92px] z-[1000] -translate-x-1/2">
+      <div className={`bluye-nav-banner ${message.includes("lost") || message.includes("Recalculating") ? "warn" : ""}`}>
+        {message}
+      </div>
+    </div>
+  );
+}
+
+function MapPerfProbe() {
+  useEffect(() => {
+    let frames = 0;
+    let last = performance.now();
+    let raf = 0;
+    const loop = (now: number) => {
+      frames += 1;
+      if (now - last >= 5000) {
+        console.info(`MAP_RENDER_FPS ${Math.round((frames * 1000) / (now - last))}`);
+        frames = 0;
+        last = now;
+      }
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  return null;
+}
+
+const RouteLayers = memo(function RouteLayers({
+  route,
+  position,
+}: {
+  route: NavigationRoute | null;
+  position: [number, number] | null;
+}) {
+  const active = !!route?.active && route.polyline.length > 1;
+  const split = useMemo(() => {
+    if (!active || !route) return { completed: [], remaining: [] as [number, number][] };
+    const idx = nearestRouteIndex(route.polyline, position);
+    return {
+      completed: route.polyline.slice(0, Math.max(1, idx + 1)),
+      remaining: route.polyline.slice(Math.max(0, idx)),
+    };
+  }, [active, position, route]);
+
+  if (!active || !route) return null;
+  const remaining = split.remaining.length > 1 ? split.remaining : route.polyline;
+  return (
+    <>
+      {split.completed.length > 1 && (
+        <Polyline
+          key={`done-${routeKey(route)}`}
+          positions={split.completed}
+          pathOptions={{ color: "#667085", weight: 9, opacity: 0.45, lineJoin: "round", lineCap: "round" }}
+        />
+      )}
+      <Polyline
+        key={`halo-${routeKey(route)}`}
+        positions={remaining}
+        pathOptions={{ color: route.off_route ? "#4a1d05" : "#051321", weight: 18, opacity: 0.8, lineJoin: "round", lineCap: "round" }}
+      />
+      <Polyline
+        key={`route-${routeKey(route)}`}
+        positions={remaining}
+        pathOptions={{
+          color: route.off_route ? "#ffb020" : "#1fd3ff",
+          weight: 10,
+          opacity: 0.98,
+          lineJoin: "round",
+          lineCap: "round",
+          dashArray: route.off_route ? "14 14" : undefined,
+        }}
+      />
+    </>
+  );
+});
+
+export default function LiveMap({ compact = false }: { compact?: boolean }) {
   const [loc, setLoc] = useState<MobileLocation | null>(null);
   const [route, setRoute] = useState<NavigationRoute | null>(null);
 
   useEffect(() => pollMobileLocation(setLoc, { intervalMs: 1000 }), []);
   useEffect(() => pollNavigationRoute(setRoute, { intervalMs: 1000 }), []);
 
-  const fix = loc && hasFix(loc) ? loc : null;
-  const position: [number, number] | null = fix
-    ? [fix.latitude, fix.longitude]
-    : null;
-  const connected = !!loc?.connected;
+  const fix = hasFix(loc) ? loc : null;
+  const position: [number, number] | null = fix ? [fix.latitude, fix.longitude] : null;
+  const heading = typeof fix?.heading === "number" ? fix.heading : 0;
   const routeActive = !!route?.active && route.polyline.length > 1;
   const destination: [number, number] | null =
-    route?.active &&
-    typeof route.destination_lat === "number" &&
-    typeof route.destination_lon === "number"
+    route?.active && typeof route.destination_lat === "number" && typeof route.destination_lon === "number"
       ? [route.destination_lat, route.destination_lon]
       : null;
 
   return (
-    <div className="relative h-full w-full overflow-hidden">
+    <div className="relative h-full w-full overflow-hidden bg-[#07111f]">
       <MapContainer
-        center={FALLBACK_CENTER}
-        zoom={FALLBACK_ZOOM}
-        className="h-full w-full"
+        center={position ?? FALLBACK_CENTER}
+        zoom={position ? IDLE_ZOOM : 13}
+        className="h-full w-full bluye-nav-map"
+        zoomControl={false}
         scrollWheelZoom
+        preferCanvas
       >
         <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+          maxZoom={19}
+          keepBuffer={5}
         />
-
-        {routeActive && (
-          <Polyline
-            positions={route!.polyline}
-            pathOptions={{
-              color: "#3bc9ff",
-              weight: 6,
-              opacity: 0.9,
-              lineJoin: "round",
-              lineCap: "round",
-            }}
+        <ZoomControl position="bottomright" />
+        <RouteLayers route={route} position={position} />
+        {destination && <Marker position={destination} icon={destinationIcon} zIndexOffset={900} />}
+        {position && typeof fix?.accuracy === "number" && fix.accuracy > 0 && (
+          <Circle
+            center={position}
+            radius={fix.accuracy}
+            pathOptions={{ color: "#1fd3ff", weight: 1, fillColor: "#1fd3ff", fillOpacity: 0.1 }}
           />
         )}
-
-        {destination && (
+        {position && !routeActive && (
           <CircleMarker
-            center={destination}
-            radius={9}
-            pathOptions={{
-              color: "#ffffff",
-              weight: 2,
-              fillColor: "#ff4d6d",
-              fillOpacity: 1,
-            }}
+            center={position}
+            radius={6}
+            pathOptions={{ color: "#ffffff", weight: 2, fillColor: "#1fd3ff", fillOpacity: 1 }}
           />
         )}
-
-        {position && (
-          <>
-            {typeof fix?.accuracy === "number" && fix.accuracy > 0 && (
-              <Circle
-                center={position}
-                radius={fix.accuracy}
-                pathOptions={{
-                  color: "#3bc9ff",
-                  weight: 1,
-                  fillColor: "#3bc9ff",
-                  fillOpacity: 0.12,
-                }}
-              />
-            )}
-            <CircleMarker
-              center={position}
-              radius={8}
-              pathOptions={{
-                color: "#ffffff",
-                weight: 2,
-                fillColor: "#3bc9ff",
-                fillOpacity: 1,
-              }}
-            />
-          </>
-        )}
-
-        <FollowPosition position={position} paused={routeActive} />
-        {route && <FitRoute route={route} />}
+        <SmoothRiderMarker position={position} heading={heading} />
+        <NavigationCamera position={position} heading={heading} navigating={routeActive} route={route} speed={fix?.speed ?? null} />
+        <MapPerfProbe />
       </MapContainer>
 
-      <StatusPill connected={connected} />
-
-      {routeActive && route && <RouteInfo route={route} />}
+      {compact ? (
+        <>
+          {routeActive && route && <CompactHeader route={route} />}
+          <NavBanner route={route} connected={!!loc?.connected} />
+          {routeActive && route && <CompactManeuver route={route} position={position} />}
+        </>
+      ) : (
+        <>
+          {routeActive && route && <NavigationHeader route={route} speed={fix?.speed ?? null} accuracy={fix?.accuracy ?? null} />}
+          <StatusPill connected={!!loc?.connected} accuracy={fix?.accuracy ?? null} />
+          <Compass heading={heading} />
+          <NavBanner route={route} connected={!!loc?.connected} />
+          {routeActive && route && <BottomInfoPanel route={route} position={position} />}
+          {routeActive && route && <RouteCard route={route} position={position} />}
+        </>
+      )}
 
       {!fix && (
-        <div className="pointer-events-none absolute inset-0 z-[900] flex items-center justify-center bg-[#081427]/70 backdrop-blur-sm">
-          <div className="rounded-2xl border border-cyan/20 bg-[#0b1a30]/90 px-6 py-4 text-center shadow-xl">
-            <div className="text-[15px] font-semibold text-white">
-              Waiting for phone GPS…
-            </div>
-            <div className="mt-1 text-[12px] text-[#9ec7ee]">
-              Open the Bluye app on your phone and start location sharing.
-            </div>
+        <div className="pointer-events-none absolute inset-0 z-[900] flex items-center justify-center bg-[#07111f]/72 backdrop-blur-sm">
+          <div className="rounded-2xl border border-cyan/20 bg-[#07111f]/90 px-6 py-4 text-center shadow-xl">
+            <div className="text-[15px] font-semibold text-white">Waiting for phone GPS...</div>
+            <div className="mt-1 text-[12px] text-[#9ec7ee]">Open the Bluye app and start location sharing.</div>
           </div>
         </div>
       )}

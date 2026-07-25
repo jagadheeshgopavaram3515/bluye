@@ -56,6 +56,7 @@ export default function VoiceController({
   const cooldownRef = useRef(0);
   const micStarted = useRef(false);
   const guidanceQueueRef = useRef<NavigationGuidance[]>([]);
+  const wsOpenWaitersRef = useRef<((open: boolean) => void)[]>([]);
   // Hold the audio graph in refs so it can NEVER be garbage-collected mid-session
   // (mirrors webtest.html's module-level vars; a GC'd ctx/proc kills the mic).
   const ctxRef = useRef<AudioContext | null>(null);
@@ -73,6 +74,10 @@ export default function VoiceController({
     function connect() {
       const ws = new WebSocket(WS_URL);
       wsRef.current = ws;
+      ws.onopen = () => {
+        const waiters = wsOpenWaitersRef.current.splice(0);
+        waiters.forEach((resolve) => resolve(true));
+      };
       ws.onmessage = (e) => {
         try {
           const m = JSON.parse(e.data);
@@ -94,6 +99,8 @@ export default function VoiceController({
         }
       };
       ws.onclose = () => {
+        const waiters = wsOpenWaitersRef.current.splice(0);
+        waiters.forEach((resolve) => resolve(false));
         const activeTurn = currentTurnRef.current;
         if (activeTurn) {
           releaseTurn(activeTurn);
@@ -136,6 +143,22 @@ export default function VoiceController({
       console.log("[CLIENT] websocket send DROPPED type=" + t + " readyState=" + (ws ? ws.readyState : "none")); // STAGE 4 (temp)
       return false;
     }
+  }
+
+  function waitForWsOpen(timeoutMs = 3000): Promise<boolean> {
+    const ws = wsRef.current;
+    if (ws?.readyState === WebSocket.OPEN) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const timer = window.setTimeout(() => {
+        wsOpenWaitersRef.current = wsOpenWaitersRef.current.filter((fn) => fn !== done);
+        resolve(false);
+      }, timeoutMs);
+      const done = (open: boolean) => {
+        window.clearTimeout(timer);
+        resolve(open);
+      };
+      wsOpenWaitersRef.current.push(done);
+    });
   }
 
   function newTurnId(): string {
@@ -443,6 +466,11 @@ export default function VoiceController({
   async function start() {
     const mic = await initMic();
     if (!mic) {
+      setNeedTap(true);
+      return;
+    }
+    const socketReady = await waitForWsOpen();
+    if (!socketReady) {
       setNeedTap(true);
       return;
     }

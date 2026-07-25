@@ -1,0 +1,10 @@
+node_modules/
+.next/
+out/
+.turbo/
+tsconfig.tsbuildinfo
+.env.local
+.env*.local
+*.log
+*.tmp
+*.temp

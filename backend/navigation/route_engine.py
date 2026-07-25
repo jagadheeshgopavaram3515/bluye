@@ -33,6 +33,7 @@ from navigation.navigation_state import (
     RouteStep,
     cumulative_distances,
 )
+from navigation.timing import RouteTimer
 
 log = get("navigation.route")
 
@@ -51,6 +52,7 @@ def route(
     start_lon: float,
     destination: Geocoded,
     label: str,
+    timer: RouteTimer | None = None,
 ) -> Route | None:
     """Calculate a driving route from the current fix to ``destination``."""
     key = _api_key()
@@ -70,14 +72,16 @@ def route(
     }
     resp = None
     try:
-        resp = requests.post(
-            ORS_URL,
-            json=body,
-            headers={"Authorization": key, "Content-Type": "application/json"},
-            timeout=_TIMEOUT_S,
-        )
+        with (timer.stage("OpenRouteService route request") if timer else _nullcontext()):
+            resp = requests.post(
+                ORS_URL,
+                json=body,
+                headers={"Authorization": key, "Content-Type": "application/json"},
+                timeout=_TIMEOUT_S,
+            )
         resp.raise_for_status()
-        data = resp.json()
+        with (timer.stage("ORS response JSON parse") if timer else _nullcontext()):
+            data = resp.json()
     except Exception as exc:  # network / HTTP / JSON error → no route
         trace.failure("ROUTE", exc)
         status = getattr(resp, "status_code", None)
@@ -93,7 +97,8 @@ def route(
                     status, type(exc).__name__, str(exc)[:160], body_snippet)
         return None
 
-    parsed = _parse_geojson(data, destination, label)
+    with (timer.stage("Polyline/steps parse") if timer else _nullcontext()):
+        parsed = _parse_geojson(data, destination, label)
     if parsed is None:
         trace.log("ROUTE EMPTY", None, destination=label)
         log.warning("ROUTE_FAILED reason=ors_empty_result destination=%r", label)
@@ -106,6 +111,14 @@ def route(
         points=len(parsed.polyline),
     )
     return parsed
+
+
+class _nullcontext:
+    def __enter__(self):
+        return None
+
+    def __exit__(self, *args):
+        return False
 
 
 def _parse_geojson(data: dict, destination: Geocoded, label: str) -> Route | None:

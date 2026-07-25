@@ -1,14 +1,32 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
+import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
-import { DEFAULT_STATE, connectDashboard, type DashboardState } from "@/services/bluyeApi";
+import {
+  DEFAULT_STATE,
+  clearNavigationRoute,
+  connectDashboard,
+  pollNavigationRoute,
+  type DashboardState,
+  type NavigationRoute,
+} from "@/services/bluyeApi";
+
+// Leaflet touches `window`, so the full-screen navigation map must be client-only.
+const LiveMap = dynamic(() => import("@/components/navigation/LiveMap"), {
+  ssr: false,
+  loading: () => (
+    <div className="grid h-full w-full place-items-center bg-[#07111f] text-[13px] font-semibold text-[#8fb2d8]">
+      Loading navigation…
+    </div>
+  ),
+});
 import StatusBar from "@/components/StatusBar";
 import Speedometer from "@/components/Speedometer";
 import BluyeAvatar from "@/components/BluyeAvatar";
 import VoiceBanner from "@/components/VoiceBanner";
 import MusicPanel from "@/components/MusicPanel";
-import NavigationPanel from "@/components/NavigationPanel";
+import NavigationClarify from "@/components/NavigationClarify";
 import FuelCard from "@/components/FuelCard";
 import BatteryCard from "@/components/BatteryCard";
 import VoiceController from "@/components/VoiceController";
@@ -20,6 +38,7 @@ export default function Page() {
     state: "speaking" | "idle";
     emotion?: string;
   } | null>(null);
+  const [route, setRoute] = useState<NavigationRoute | null>(null);
   const [scale, setScale] = useState(1);
 
   // Real-time state via WS /ws/dashboard (REST recovery on reconnect). Partial
@@ -28,9 +47,15 @@ export default function Page() {
     () => connectDashboard((p) => setS((prev) => ({ ...prev, ...p }))),
     []
   );
+  useEffect(() => pollNavigationRoute(setRoute, { intervalMs: 1000 }), []);
 
-  // Navigation is shown ONLY when maps/nav is requested by the backend.
-  const showNav = !!s.nav_active;
+  // The full-screen LiveMap polls its own route/location; here we only need the
+  // active flag to decide when to mount it over the cluster. When the backend is
+  // unsure which place was meant it exposes route.clarification — we surface a
+  // tap-to-choose card so a voice command ALWAYS produces visible UI, never a
+  // blank screen.
+  const showNav = !!route?.active;
+  const clarifying = !!route?.clarification?.active && !route?.active;
 
   // The local audio element knows the exact frame playback starts. Use that
   // signal for the avatar, then hand control back once the pushed backend state
@@ -96,20 +121,36 @@ export default function Page() {
             </div>
           </div>
 
-          {/* right: navigation card — ONLY when maps/navigation is requested */}
+          {/* Active navigation: a dedicated motorcycle-GPS panel on the right —
+              zoomed follow-cam + compact next-turn strip — while the rest of the
+              Bluye cluster (avatar, speedometer, gauges) stays visible. Mounts
+              only while a route is active. */}
           <AnimatePresence>
             {showNav && (
               <motion.div
-                key="nav"
-                className="absolute right-[26px] top-[150px] h-[300px] w-[300px]"
-                initial={{ opacity: 0, x: 40 }}
+                key="nav-panel"
+                className="absolute right-[26px] top-[104px] h-[470px] w-[500px] overflow-hidden rounded-[26px] border border-cyan/25 bg-[#07111f] shadow-2xl"
+                initial={{ opacity: 0, x: 30 }}
                 animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: 40 }}
+                exit={{ opacity: 0, x: 30 }}
                 transition={{ duration: 0.3, ease: "easeOut" }}
               >
-                <NavigationPanel nav={s.navigation} />
+                <LiveMap compact />
+                <button
+                  type="button"
+                  onClick={() => clearNavigationRoute()}
+                  aria-label="End navigation"
+                  className="absolute right-2 top-2 z-[1001] grid h-9 w-9 place-items-center rounded-full border border-white/15 bg-[#07111f]/85 text-[15px] font-black text-white shadow-lg backdrop-blur transition active:scale-95"
+                >
+                  ✕
+                </button>
               </motion.div>
             )}
+          </AnimatePresence>
+
+          {/* Ambiguous destination → tap-to-choose card (never a blank screen). */}
+          <AnimatePresence>
+            {clarifying && route && <NavigationClarify route={route} />}
           </AnimatePresence>
 
           {/* right bottom: fuel + battery */}

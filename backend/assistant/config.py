@@ -315,6 +315,102 @@ HEALTH_RESTART_BACKOFF_S = float(_get("HEALTH_RESTART_BACKOFF_S", "2.0"))
 # while healthy). Set true for verbose per-cycle heartbeats.
 HEALTH_LOG_HEARTBEAT = _get("HEALTH_LOG_HEARTBEAT", "false").lower() == "true"
 
+# ----------------------------------------------- Navigation destination resolver (V2)
+# AI-assisted destination resolution: an LLM normalises a messy spoken place name
+# ("Golkonda") into a canonical, geocodable string ("Golconda Fort Hyderabad
+# Telangana India") BEFORE the geocoder runs, so ambiguous names stop resolving to
+# the wrong city. Below the confidence threshold (or on any LLM failure) navigation
+# falls back to the raw geocoder + manual alias table — never worse than before.
+# Set DEST_RESOLVER_ENABLED=false to disable the layer and behave exactly as before.
+DEST_RESOLVER_ENABLED = _get("DEST_RESOLVER_ENABLED", "true").lower() == "true"
+# Small/fast model — this is a short normalisation call, never the main turn model.
+DEST_RESOLVER_MODEL = _get("DEST_RESOLVER_MODEL", "gemini-2.5-flash-lite")
+# Minimum confidence to trust the LLM's canonical name; otherwise fall back.
+DEST_RESOLVER_MIN_CONFIDENCE = float(_get("DEST_RESOLVER_MIN_CONFIDENCE", "0.55"))
+DEST_RESOLVER_TIMEOUT_S = float(_get("DEST_RESOLVER_TIMEOUT_S", "5.0"))
+# Region assumed when the spoken text doesn't name a city (matches the rider's home).
+DEST_RESOLVER_REGION_HINT = _get(
+    "DEST_RESOLVER_REGION_HINT", "Hyderabad, Telangana, India")
+
+# Map matching (road snapping): snap the raw GPS fix onto the road network via the
+# OpenRouteService Snap API before the route is calculated, so the route origin
+# sits on the road where the rider is instead of leaving a gap. Best-effort — a
+# missing key, network error, or a snap farther than MAP_MATCH_MAX_SNAP_M all fall
+# back to the raw fix. Set MAP_MATCH_ENABLED=false to route straight from raw GPS.
+# Default false for production latency: Directions already snaps the route onto
+# roads, while a separate Snap call adds ~0.6-1.2s and occasionally multi-second
+# outliers before every route.
+MAP_MATCH_ENABLED = _get("MAP_MATCH_ENABLED", "false").lower() == "true"
+# Reject (ignore) a snapped point farther than this from the raw fix — it almost
+# certainly landed on the wrong road; a small gap beats a wrong start.
+MAP_MATCH_MAX_SNAP_M = float(_get("MAP_MATCH_MAX_SNAP_M", "50"))
+# Search radius handed to the Snap API for the nearest road.
+MAP_MATCH_RADIUS_M = float(_get("MAP_MATCH_RADIUS_M", "350"))
+MAP_MATCH_TIMEOUT_S = float(_get("MAP_MATCH_TIMEOUT_S", "8.0"))
+
+# ----------------------------------------------- Place search + ranking (V3)
+# Ambiguous destinations ("Tank Bund", "Airport", "Railway Station") exist in many
+# cities, so a single top geocoder hit often picks the wrong one. Place search asks
+# Nominatim for several candidates and ranks them against the rider — by whether
+# they sit in the rider's current city, how far they are, and OSM importance — then
+# auto-picks the best. With no usable candidate it falls back to the direct
+# geocoder. Set PLACE_SEARCH_ENABLED=false to behave exactly like V2.
+PLACE_SEARCH_ENABLED = _get("PLACE_SEARCH_ENABLED", "true").lower() == "true"
+PLACE_SEARCH_LIMIT = int(_get("PLACE_SEARCH_LIMIT", "5"))
+# Ranking weights (a candidate's score is the weighted sum of these signals, each
+# normalised to 0..1). City match dominates so a "Tank Bund" in the rider's city
+# beats a more "important" one elsewhere; distance breaks the rest; importance
+# settles ties between nearby same-city candidates.
+PLACE_SEARCH_W_CITY = float(_get("PLACE_SEARCH_W_CITY", "0.5"))
+PLACE_SEARCH_W_DISTANCE = float(_get("PLACE_SEARCH_W_DISTANCE", "0.3"))
+PLACE_SEARCH_W_IMPORTANCE = float(_get("PLACE_SEARCH_W_IMPORTANCE", "0.2"))
+# Distance decay scale (km): the distance score is 1/(1 + dist_km/scale), so a
+# faraway-but-valid destination (airport) still scores, just below a close one.
+PLACE_SEARCH_DIST_SCALE_KM = float(_get("PLACE_SEARCH_DIST_SCALE_KM", "15"))
+# If even the best candidate scores below this, treat it as "no good candidate"
+# and fall back to the direct geocoder. 0 = accept any candidate the search found.
+PLACE_SEARCH_MIN_SCORE = float(_get("PLACE_SEARCH_MIN_SCORE", "0"))
+# V4 category-match weight (query "Airport" -> prefer an aeroway candidate).
+PLACE_SEARCH_W_CATEGORY = float(_get("PLACE_SEARCH_W_CATEGORY", "0.15"))
+# V5 agentic ranking signals. Kept small so existing city/proximity behaviour is
+# preserved, while repeated choices and close name matches can break ties.
+PLACE_SEARCH_W_NAME = float(_get("PLACE_SEARCH_W_NAME", "0.15"))
+PLACE_SEARCH_W_HISTORY = float(_get("PLACE_SEARCH_W_HISTORY", "0.2"))
+# Nearby Search Agent: expand only when a tighter local search finds nothing.
+PLACE_SEARCH_RADII_KM = [
+    float(x.strip())
+    for x in _get("PLACE_SEARCH_RADII_KM", "5,10,25").split(",")
+    if x.strip()
+]
+PLACE_SEARCH_CONFIDENCE_THRESHOLD = float(_get("PLACE_SEARCH_CONFIDENCE_THRESHOLD", "0.90"))
+PLACE_SEARCH_CLARIFY_MARGIN = float(_get("PLACE_SEARCH_CLARIFY_MARGIN", "0.0"))
+# Proximity guard (STEP 5): if ANY candidate is within NEAR_KM of the rider, drop
+# candidates beyond FAR_KM from contention — never pick a place hundreds of km away
+# when an equivalent one sits nearby.
+PLACE_SEARCH_NEAR_KM = float(_get("PLACE_SEARCH_NEAR_KM", "25"))
+PLACE_SEARCH_FAR_KM = float(_get("PLACE_SEARCH_FAR_KM", "150"))
+
+# ----------------------------------------------- Rider location context (V4)
+# Reverse-geocode the rider's fix into city/state/country ONCE and reuse it until
+# the rider moves more than this many metres — feeds the context-aware resolver.
+LOCATION_CONTEXT_CACHE_M = float(_get("LOCATION_CONTEXT_CACHE_M", "1000"))
+
+# ----------------------------------------------- Personal places (V4)
+# Saved Home / Office / Gym / Favourite Cafe. "Take me home" routes straight to the
+# stored coordinates — no Gemini, no place search. JSON file, backend-owned.
+PERSONAL_PLACES_FILE = _get(
+    "PERSONAL_PLACES_FILE", os.path.join(DATA_DIR, "personal_places.json"))
+NAVIGATION_HISTORY_FILE = _get(
+    "NAVIGATION_HISTORY_FILE", os.path.join(DATA_DIR, "navigation_history.json"))
+NAVIGATION_HISTORY_MAX_PLACES = int(_get("NAVIGATION_HISTORY_MAX_PLACES", "200"))
+NAVIGATION_HISTORY_VISITS_FOR_MAX_SCORE = int(_get("NAVIGATION_HISTORY_VISITS_FOR_MAX_SCORE", "20"))
+NAVIGATION_MONITOR_ENABLED = _get("NAVIGATION_MONITOR_ENABLED", "true").lower() == "true"
+NAVIGATION_MONITOR_INTERVAL_S = float(_get("NAVIGATION_MONITOR_INTERVAL_S", "2"))
+NAVIGATION_OFF_ROUTE_M = float(_get("NAVIGATION_OFF_ROUTE_M", "55"))
+NAVIGATION_REROUTE_M = float(_get("NAVIGATION_REROUTE_M", "90"))
+NAVIGATION_REROUTE_COOLDOWN_S = float(_get("NAVIGATION_REROUTE_COOLDOWN_S", "12"))
+NAVIGATION_ARRIVAL_RADIUS_M = float(_get("NAVIGATION_ARRIVAL_RADIUS_M", "35"))
+
 # ---------------------------------------------------------------- Misc
 SLEEP_AFTER_FAILURES = int(_get("SLEEP_AFTER_FAILURES", "5"))
 

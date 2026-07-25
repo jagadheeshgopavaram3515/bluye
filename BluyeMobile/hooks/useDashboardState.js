@@ -1,6 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { getDashboardState } from '../services/api';
+import { getDashboardState, getNavigationRoute } from '../services/api';
+
+function navigationFromRoute(route) {
+  const active = Boolean(route?.active);
+  const firstStep = route?.steps?.[0];
+  return {
+    status: active ? 'navigating' : 'idle',
+    destination: active ? route.destination : '',
+    progress: active ? route.progress : 0,
+    eta: active ? route.eta : '',
+    remaining: active ? route.distance : '',
+    current_segment: active ? firstStep?.name || route.destination : '',
+  };
+}
 
 export default function useDashboardState(settings, intervalMs = 2000) {
   const [data, setData] = useState(null);
@@ -9,8 +22,15 @@ export default function useDashboardState(settings, intervalMs = 2000) {
 
   const refresh = useCallback(async () => {
     try {
-      const result = await getDashboardState(settings);
-      setData(result);
+      const [dashboard, route] = await Promise.all([
+        getDashboardState(settings),
+        getNavigationRoute(settings),
+      ]);
+      setData({
+        ...dashboard,
+        nav_active: Boolean(route?.active),
+        navigation: navigationFromRoute(route),
+      });
       setError(null);
     } catch (requestError) {
       setData(null);

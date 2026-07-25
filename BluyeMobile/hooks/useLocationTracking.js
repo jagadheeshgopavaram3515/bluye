@@ -183,6 +183,9 @@ export default function useLocationTracking(settings) {
     client.onStateChange((s) => {
       setWsState(s);
       console.log('WS_STATE', client.getReadyState());
+      if (s === CONNECTION_STATE.OPEN && lastLocationRef.current) {
+        sendFrame(lastLocationRef.current);
+      }
     });
     client.connect();
     clientRef.current = client;

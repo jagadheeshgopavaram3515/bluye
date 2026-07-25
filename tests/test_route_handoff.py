@@ -11,6 +11,7 @@ that made the real route look like it "never activated".
 import asyncio
 import os
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(
@@ -24,6 +25,7 @@ rm_mod = importlib.import_module("navigation.route_manager")
 
 from api import bridge  # noqa: E402
 from api import websocket as ws  # noqa: E402
+from assistant import config  # noqa: E402
 from navigation.navigation_state import (  # noqa: E402
     Geocoded, Route, RouteStep, navigation_state,
 )
@@ -44,6 +46,18 @@ NO_GPS = {"connected": False, "latitude": None, "longitude": None}
 CHARMINAR = Geocoded(latitude=17.3616, longitude=78.4747, display_name="Charminar, Hyderabad")
 
 
+class MatchStub:
+    """Identity map-match: origin == raw fix (no road snapping in tests)."""
+
+    def __init__(self, lat, lon):
+        self.raw_lat = lat
+        self.raw_lon = lon
+        self.lat = lat
+        self.lon = lon
+        self.snapped = False
+        self.snap_distance_m = None
+
+
 def _fake_route(lat, lon, geo, label):
     poly = [(lat, lon), (geo.latitude, geo.longitude)]
     return Route(
@@ -62,12 +76,24 @@ def _fake_route(lat, lon, geo, label):
 class RouteHandoffTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         navigation_state.clear()
-        self._orig_geocode = rm_mod.geocode
+        self._orig_search = rm_mod.search_destination
         self._orig_route = rm_mod.calculate_route
+        self._orig_match = rm_mod.match_location
+        self._orig_history_file = config.NAVIGATION_HISTORY_FILE
+        self._history_tmp = tempfile.NamedTemporaryFile(suffix=".json", delete=False)
+        self._history_tmp.close()
+        os.unlink(self._history_tmp.name)
+        config.NAVIGATION_HISTORY_FILE = self._history_tmp.name
+        # Keep tests offline: no live ORS Snap call. Identity match = raw origin.
+        rm_mod.match_location = lambda lat, lon: MatchStub(lat, lon)
 
     def tearDown(self):
-        rm_mod.geocode = self._orig_geocode
+        rm_mod.search_destination = self._orig_search
         rm_mod.calculate_route = self._orig_route
+        rm_mod.match_location = self._orig_match
+        config.NAVIGATION_HISTORY_FILE = self._orig_history_file
+        if os.path.exists(self._history_tmp.name):
+            os.unlink(self._history_tmp.name)
         navigation_state.clear()
 
     def test_charminar_is_a_start_intent(self):
@@ -77,7 +103,7 @@ class RouteHandoffTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["destination"], "Charminar")
 
     async def test_start_activates_real_route(self):
-        rm_mod.geocode = lambda q: CHARMINAR
+        rm_mod.search_destination = lambda q, **kw: CHARMINAR
         rm_mod.calculate_route = _fake_route
         rm = RouteManager(gps_provider=FakeGps(CONNECTED_GPS))
 
@@ -92,8 +118,64 @@ class RouteHandoffTests(unittest.IsolatedAsyncioTestCase):
         # The process-wide singleton (what the real endpoint reads) sees it too.
         self.assertTrue(navigation_state.snapshot(CONNECTED_GPS)["active"])
 
+    async def test_snapshot_exposes_raw_and_snapped_location(self):
+        """A road-snapped origin must surface as snapped_location, distinct from
+        the raw GPS marker position, in GET /api/navigation/route."""
+        rm_mod.search_destination = lambda q, **kw: CHARMINAR
+        rm_mod.calculate_route = _fake_route
+        # Snap ~11 m north of the raw fix.
+        snap = MatchStub(CONNECTED_GPS["latitude"], CONNECTED_GPS["longitude"])
+        snap.lat = CONNECTED_GPS["latitude"] + 0.0001
+        snap.snapped = True
+        snap.snap_distance_m = 11.1
+        rm_mod.match_location = lambda lat, lon: snap
+        rm = RouteManager(gps_provider=FakeGps(CONNECTED_GPS))
+
+        activated = await rm.start("Charminar")
+
+        self.assertTrue(activated)
+        snapshot = rm.snapshot()
+        self.assertEqual(snapshot["raw_location"],
+                         [CONNECTED_GPS["latitude"], CONNECTED_GPS["longitude"]])
+        self.assertEqual(snapshot["snapped_location"],
+                         [CONNECTED_GPS["latitude"] + 0.0001, CONNECTED_GPS["longitude"]])
+        self.assertNotEqual(snapshot["raw_location"], snapshot["snapped_location"])
+
+    async def test_new_request_replaces_previous_route(self):
+        """A second destination must replace the first (no stale route)."""
+        rm_mod.calculate_route = _fake_route
+        rm = RouteManager(gps_provider=FakeGps(CONNECTED_GPS))
+
+        rm_mod.search_destination = lambda q, **kw: CHARMINAR
+        await rm.start("Charminar")
+        self.assertEqual(rm.snapshot()["destination"], "Charminar")
+
+        hussain = Geocoded(latitude=17.4239, longitude=78.4738,
+                           display_name="Hussain Sagar, Hyderabad")
+        rm_mod.search_destination = lambda q, **kw: hussain
+        await rm.start("Hussain Sagar")
+
+        snap = rm.snapshot()
+        self.assertEqual(snap["destination"], "Hussain Sagar")
+        self.assertEqual(snap["destination_lat"], hussain.latitude)
+
+    async def test_failed_new_request_clears_previous_route(self):
+        """A new request that can't be built must NOT leave the old route on the
+        map — the state is cleared before the (failed) rebuild (STEP 1)."""
+        rm_mod.calculate_route = _fake_route
+        rm = RouteManager(gps_provider=FakeGps(CONNECTED_GPS))
+
+        rm_mod.search_destination = lambda q, **kw: CHARMINAR
+        self.assertTrue(await rm.start("Charminar"))
+        self.assertTrue(rm.snapshot()["active"])
+
+        # Second request can't geocode → previous route must be gone, not kept.
+        rm_mod.search_destination = lambda q, **kw: None
+        self.assertFalse(await rm.start("Nowhereville"))
+        self.assertFalse(rm.snapshot()["active"])
+
     async def test_no_gps_fails_without_activating(self):
-        rm_mod.geocode = lambda q: CHARMINAR
+        rm_mod.search_destination = lambda q, **kw: CHARMINAR
         rm_mod.calculate_route = _fake_route
         rm = RouteManager(gps_provider=FakeGps(NO_GPS))
 

@@ -44,3 +44,8 @@ build/
 *.bak
 *.swp
 Thumbs.db
+
+# Backend runtime/model assets are mounted by compose, not baked into the image.
+backend/models/
+backend/logs/
+backend/*.log

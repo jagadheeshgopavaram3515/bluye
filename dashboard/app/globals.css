@@ -52,3 +52,318 @@ body {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.35; }
 }
+
+.bluye-nav-map {
+  background: #07111f;
+}
+
+.bluye-nav-map .leaflet-tile {
+  filter: saturate(1.08) contrast(1.06);
+}
+
+.bluye-nav-map .leaflet-pane,
+.bluye-nav-map .leaflet-tile-container {
+  will-change: transform;
+}
+
+.bluye-nav-map .leaflet-control-zoom {
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.35);
+}
+
+.bluye-nav-map .leaflet-control-zoom a {
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: rgba(7, 17, 31, 0.88);
+  color: #eaf4ff;
+  line-height: 44px;
+  font-size: 22px;
+}
+
+.bluye-moto-marker,
+.bluye-destination-marker {
+  background: transparent;
+  border: 0;
+}
+
+.bluye-moto-bearing {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  transform: rotate(var(--heading));
+  filter: drop-shadow(0 14px 26px rgba(0, 0, 0, 0.55));
+  transition: transform 500ms ease;
+  will-change: transform;
+}
+
+.bluye-moto-focus {
+  position: absolute;
+  inset: 5px;
+  border-radius: 999px;
+  background: radial-gradient(circle, rgba(31, 211, 255, 0.34), rgba(31, 211, 255, 0.06) 55%, transparent 70%);
+  box-shadow: 0 0 30px rgba(31, 211, 255, 0.65);
+}
+
+.bluye-moto-arrow {
+  position: absolute;
+  left: 17px;
+  top: 1px;
+  width: 0;
+  height: 0;
+  border-left: 15px solid transparent;
+  border-right: 15px solid transparent;
+  border-bottom: 46px solid #1fd3ff;
+}
+
+.bluye-moto-arrow::after {
+  content: "";
+  position: absolute;
+  left: -7px;
+  top: 15px;
+  width: 14px;
+  height: 20px;
+  border-radius: 10px;
+  background: #03111d;
+  opacity: 0.75;
+}
+
+.bluye-moto-core {
+  position: absolute;
+  left: 24px;
+  bottom: 6px;
+  width: 16px;
+  height: 16px;
+  border: 2px solid white;
+  border-radius: 999px;
+  background: #1fd3ff;
+  box-shadow: 0 0 28px rgba(31, 211, 255, 0.9);
+}
+
+.bluye-nav-header,
+.bluye-maneuver-card,
+.bluye-nav-bottom {
+  border: 1px solid rgba(141, 214, 255, 0.2);
+  background: linear-gradient(180deg, rgba(5, 16, 29, 0.92), rgba(5, 16, 29, 0.82));
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.52);
+  backdrop-filter: blur(14px);
+}
+
+.bluye-nav-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 18px;
+  align-items: center;
+  min-height: 74px;
+  padding: 12px 16px;
+  border-radius: 12px;
+}
+
+.bluye-maneuver-card {
+  overflow: hidden;
+  border-radius: 16px;
+}
+
+.bluye-nav-bottom {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 12px;
+}
+
+.bluye-nav-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 900;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(12px);
+}
+
+.bluye-nav-pill span {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: currentColor;
+}
+
+.bluye-nav-pill.is-good {
+  background: rgba(18, 171, 105, 0.92);
+  color: white;
+}
+
+.bluye-nav-pill.is-warn {
+  background: rgba(255, 176, 32, 0.94);
+  color: #07111f;
+}
+
+.bluye-nav-banner {
+  min-width: 240px;
+  border-radius: 999px;
+  border: 1px solid rgba(141, 214, 255, 0.24);
+  background: rgba(5, 16, 29, 0.9);
+  padding: 12px 18px;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 900;
+  color: white;
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(14px);
+  animation: nav-banner-in 220ms ease-out;
+}
+
+.bluye-nav-banner.warn {
+  border-color: rgba(255, 176, 32, 0.45);
+  background: rgba(68, 35, 8, 0.9);
+}
+
+@keyframes nav-banner-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.bluye-turn-icon {
+  position: relative;
+  display: grid;
+  width: 76px;
+  height: 76px;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: 18px;
+  background: #1fd3ff;
+  box-shadow: 0 0 32px rgba(31, 211, 255, 0.55);
+}
+
+.bluye-turn-icon span,
+.bluye-turn-icon span::before,
+.bluye-turn-icon span::after {
+  position: absolute;
+  content: "";
+  background: #03111d;
+}
+
+.bluye-turn-icon.straight span {
+  width: 12px;
+  height: 42px;
+  border-radius: 8px;
+}
+
+.bluye-turn-icon.straight span::before {
+  left: -13px;
+  top: -3px;
+  width: 38px;
+  height: 12px;
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  transform: rotate(0deg);
+}
+
+.bluye-turn-icon.turn-left span,
+.bluye-turn-icon.turn-right span {
+  width: 38px;
+  height: 12px;
+  border-radius: 8px;
+}
+
+.bluye-turn-icon.turn-left span {
+  transform: translate(6px, 4px) rotate(0deg);
+}
+
+.bluye-turn-icon.turn-right span {
+  transform: translate(-6px, 4px) rotate(0deg);
+}
+
+.bluye-turn-icon.turn-left span::before,
+.bluye-turn-icon.turn-right span::before {
+  width: 12px;
+  height: 34px;
+  border-radius: 8px;
+  top: -22px;
+}
+
+.bluye-turn-icon.turn-left span::before {
+  left: 0;
+}
+
+.bluye-turn-icon.turn-right span::before {
+  right: 0;
+}
+
+.bluye-turn-icon.turn-left span::after,
+.bluye-turn-icon.turn-right span::after {
+  top: -27px;
+  width: 28px;
+  height: 16px;
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+
+.bluye-turn-icon.turn-left span::after {
+  left: -8px;
+}
+
+.bluye-turn-icon.turn-right span::after {
+  right: -8px;
+}
+
+.bluye-turn-icon.roundabout span {
+  width: 36px;
+  height: 36px;
+  border: 10px solid #03111d;
+  border-left-color: transparent;
+  border-radius: 999px;
+  background: transparent;
+}
+
+.bluye-turn-icon.arrive span {
+  width: 18px;
+  height: 42px;
+  border-radius: 12px 12px 12px 3px;
+  transform: rotate(45deg);
+}
+
+@media (max-width: 720px) {
+  .bluye-nav-header {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    max-width: calc(100vw - 96px);
+  }
+
+  .bluye-maneuver-card {
+    border-radius: 14px;
+  }
+}
+
+.bluye-dest-pin {
+  position: relative;
+  width: 34px;
+  height: 44px;
+}
+
+.bluye-dest-pin::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 18px 18px 18px 4px;
+  background: #ff4d6d;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+  transform: rotate(-45deg);
+}
+
+.bluye-dest-pin div {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: white;
+}

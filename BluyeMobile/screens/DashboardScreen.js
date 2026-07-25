@@ -33,18 +33,20 @@ export default function DashboardScreen({ settings }) {
         <InfoRow label="Bluye" value={data?.assistant_text} />
       </View>
 
-      <View style={styles.card}>
-        <Text style={styles.sectionTitle}>Navigation</Text>
-        <InfoRow label="Status" value={data?.nav_active ?? false} />
-        <InfoRow label="Destination" value={navigation.destination} />
-        <InfoRow label="Progress" value={`${navigation.progress ?? 0}%`} />
-        <InfoRow label="ETA" value={navigation.eta} />
-        <InfoRow label="Remaining" value={navigation.remaining} />
-        <InfoRow label="Current segment" value={navigation.current_segment} />
-        <View style={styles.track}>
-          <View style={[styles.progress, { width: `${Math.min(100, Math.max(0, navigation.progress || 0))}%` }]} />
+      {data?.nav_active ? (
+        <View style={styles.card}>
+          <Text style={styles.sectionTitle}>Navigation</Text>
+          <InfoRow label="Status" value={data.nav_active} />
+          <InfoRow label="Destination" value={navigation.destination} />
+          <InfoRow label="Progress" value={`${navigation.progress ?? 0}%`} />
+          <InfoRow label="ETA" value={navigation.eta} />
+          <InfoRow label="Remaining" value={navigation.remaining} />
+          <InfoRow label="Current segment" value={navigation.current_segment} />
+          <View style={styles.track}>
+            <View style={[styles.progress, { width: `${Math.min(100, Math.max(0, navigation.progress || 0))}%` }]} />
+          </View>
         </View>
-      </View>
+      ) : null}
     </ScreenContainer>
   );
 }
