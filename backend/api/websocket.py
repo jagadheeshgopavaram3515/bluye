@@ -38,6 +38,8 @@ from api.dashboard import dashboard, speaking_emotion
 from api.mobile_gps import mobile_gps
 from assistant.stt.recognizer import _has_real_speech
 from navigation.route_manager import route_manager
+from api.speech_bridge import speech_bridge
+from assistant.events import publish_conversation_finished
 
 
 async def _supervised_route_start(destination: str, turn: str | None) -> None:
@@ -213,6 +215,11 @@ async def ws_chat(websocket: WebSocket) -> None:
             "say": text,
             "turn_id": guidance_turn,
         })
+
+    # Expose this connection's speaker to background tasks (Reminder Worker) so
+    # they can speak through the existing TTS path without a new notification
+    # system. Unregistered on disconnect in the finally below.
+    speech_bridge.register(send_navigation_guidance)
     try:
         while True:
             msg = await websocket.receive_json()
@@ -556,6 +563,19 @@ async def ws_chat(websocket: WebSocket) -> None:
                 "mode": runtime.beast.mode,
             })
             trace.log("FRONTEND SENT REPLY", turn)  # READ-ONLY
+            # ---- background intelligence (Bluye V2) --------------------------
+            # The reply is already flushed to the frontend above. This is a
+            # non-blocking, fire-and-forget enqueue (microseconds) that hands the
+            # turn to background workers — it NEVER blocks, awaits, or raises into
+            # the conversation path. Zero added latency.
+            publish_conversation_finished(
+                user_text=user_text,
+                assistant_reply=reply,
+                turn_id=turn,
+                timestamp=time.time(),
+                gps=mobile_gps.snapshot(),
+                language=bridge.detect_language(reply),
+            )
             trace.mark_turn(True)                   # READ-ONLY: turn completed
     except WebSocketDisconnect:
         return
@@ -567,4 +587,5 @@ async def ws_chat(websocket: WebSocket) -> None:
         except Exception:
             pass
     finally:
+        speech_bridge.unregister(send_navigation_guidance)
         dashboard.owner_disconnected(owner_id)

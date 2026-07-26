@@ -192,12 +192,14 @@ function NavigationCamera({
   navigating,
   route,
   speed,
+  compact = false,
 }: {
   position: [number, number] | null;
   heading: number;
   navigating: boolean;
   route: NavigationRoute | null;
   speed: number | null;
+  compact?: boolean;
 }) {
   const map = useMap();
   const lastMoveAt = useRef(0);
@@ -211,7 +213,8 @@ function NavigationCamera({
     lastMoveAt.current = now;
 
     if (navigating) {
-      const zoom = navigationZoom(route, position, speed);
+      // A small embedded panel reads clearer one step wider than full-screen.
+      const zoom = navigationZoom(route, position, speed) - (compact ? 1 : 0);
       const ahead = routePointAhead(route, position, ROUTE_LOOKAHEAD_M);
       const focus: [number, number] = ahead
         ? [position[0] * 0.35 + ahead[0] * 0.65, position[1] * 0.35 + ahead[1] * 0.65]
@@ -220,7 +223,10 @@ function NavigationCamera({
       const focusPoint = map.project(focus, zoom);
       const leadX = (focusPoint.x - riderPoint.x) * 0.35;
       const leadY = (focusPoint.y - riderPoint.y) * 0.35;
-      const screenOffsetY = Math.max(150, Math.min(250, map.getSize().y * 0.22));
+      // Keep the rider in the lower third but ALWAYS on-screen: scale the offset
+      // to the map height (no fixed floor), so a small embedded panel doesn't
+      // shove the marker off the bottom edge under the maneuver card.
+      const screenOffsetY = Math.min(map.getSize().y * 0.2, 220);
       const target = map.unproject([riderPoint.x + leadX, riderPoint.y + leadY - screenOffsetY], zoom);
       map.flyTo(target, zoom, { animate: true, duration: 0.75, easeLinearity: 0.18 });
       return;
@@ -376,27 +382,10 @@ function BottomInfoPanel({
   );
 }
 
-// ---- Compact overlays: used when LiveMap is embedded in the dashboard's
-// right-side panel (not full-screen). Slim header + next-turn strip so the map
-// stays glanceable in a ~500px box while the rest of the cluster is visible.
-function CompactHeader({ route }: { route: NavigationRoute }) {
-  return (
-    <div className="pointer-events-none absolute left-2 right-12 top-2 z-[1000]">
-      <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#07111f]/85 px-3 py-2 backdrop-blur">
-        <div className="min-w-0">
-          <div className="text-[9px] font-bold uppercase tracking-[0.12em] text-[#82b7df]">Navigating to</div>
-          <div className="truncate text-[15px] font-black leading-tight text-white">{route.destination}</div>
-        </div>
-        <div className="shrink-0 text-right">
-          <div className="text-[16px] font-black leading-none text-white">{route.eta || "--"}</div>
-          <div className="mt-0.5 text-[11px] font-bold text-[#bedfff]">{route.distance || "--"}</div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function CompactManeuver({
+// ---- Compact overlay: a single small card pinned to the TOP of the embedded
+// dashboard panel. Destination + ETA on one row, the next maneuver on the next,
+// so the rest of the square stays clear map. No floating banners.
+function CompactTop({
   route,
   position,
 }: {
@@ -407,21 +396,25 @@ function CompactManeuver({
   const nextDistance = formatMeters(distanceToNextManeuver(route, position) ?? step?.distance);
   const street = step?.name || route.destination;
   return (
-    <div className="pointer-events-none absolute inset-x-2 bottom-2 z-[1000]">
-      <div className="bluye-maneuver-card flex items-center gap-3 px-3 py-2">
-        <div className="scale-90"><ManeuverIcon instruction={route.next_instruction || step?.instruction || ""} /></div>
-        <div className="min-w-0 flex-1">
-          <div className="text-[22px] font-black leading-none text-white">{nextDistance || "Continue"}</div>
-          <div className="mt-1 truncate text-[12px] font-bold text-[#bedfff]">
+    <div className="pointer-events-none absolute left-2 right-10 top-2 z-[1000]">
+      <div className="rounded-xl border border-white/10 bg-[#07111f]/90 px-2.5 py-1.5 backdrop-blur">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-[8px] font-bold uppercase tracking-[0.12em] text-[#82b7df]">Navigating to</div>
+            <div className="truncate text-[13px] font-black leading-tight text-white">{route.destination}</div>
+          </div>
+          <div className="shrink-0 text-right">
+            <div className="text-[13px] font-black leading-none text-white">{route.eta || "--"}</div>
+            <div className="mt-0.5 text-[10px] font-bold text-[#bedfff]">{route.distance || "--"}</div>
+          </div>
+        </div>
+        <div className="mt-1.5 flex items-center gap-2 border-t border-white/10 pt-1.5">
+          <div className="scale-[0.6] -ml-2 -my-1"><ManeuverIcon instruction={route.next_instruction || step?.instruction || ""} /></div>
+          <div className="shrink-0 text-[16px] font-black leading-none text-white">{nextDistance || "Continue"}</div>
+          <div className="min-w-0 truncate text-[11px] font-semibold text-[#bedfff]">
             {route.next_instruction || "Continue"} {street ? `onto ${street}` : ""}
           </div>
         </div>
-      </div>
-      <div className="mx-1 mt-1 h-1.5 overflow-hidden rounded-full bg-white/10">
-        <div
-          className="h-full rounded-full bg-[#35d6ff] transition-[width] duration-700 ease-out"
-          style={{ width: `${Math.max(0, Math.min(100, route.progress))}%` }}
-        />
       </div>
     </div>
   );
@@ -497,7 +490,11 @@ const RouteLayers = memo(function RouteLayers({
   }, [active, position, route]);
 
   if (!active || !route) return null;
-  const remaining = split.remaining.length > 1 ? split.remaining : route.polyline;
+  const baseRemaining = split.remaining.length > 1 ? split.remaining : route.polyline;
+  // Start the drawn line at the rider's EXACT marker position, not at the first
+  // polyline vertex (which OpenRouteService snaps to the nearest road, i.e. the
+  // next street). This makes the blue line always connect to the marker.
+  const remaining = position ? [position, ...baseRemaining] : baseRemaining;
   return (
     <>
       {split.completed.length > 1 && (
@@ -578,16 +575,12 @@ export default function LiveMap({ compact = false }: { compact?: boolean }) {
           />
         )}
         <SmoothRiderMarker position={position} heading={heading} />
-        <NavigationCamera position={position} heading={heading} navigating={routeActive} route={route} speed={fix?.speed ?? null} />
+        <NavigationCamera position={position} heading={heading} navigating={routeActive} route={route} speed={fix?.speed ?? null} compact={compact} />
         <MapPerfProbe />
       </MapContainer>
 
       {compact ? (
-        <>
-          {routeActive && route && <CompactHeader route={route} />}
-          <NavBanner route={route} connected={!!loc?.connected} />
-          {routeActive && route && <CompactManeuver route={route} position={position} />}
-        </>
+        <>{routeActive && route && <CompactTop route={route} position={position} />}</>
       ) : (
         <>
           {routeActive && route && <NavigationHeader route={route} speed={fix?.speed ?? null} accuracy={fix?.accuracy ?? null} />}

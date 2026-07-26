@@ -129,7 +129,7 @@ export default function Page() {
             {showNav && (
               <motion.div
                 key="nav-panel"
-                className="absolute right-[26px] top-[104px] h-[470px] w-[500px] overflow-hidden rounded-[26px] border border-cyan/25 bg-[#07111f] shadow-2xl"
+                className="absolute right-[26px] top-[150px] h-[360px] w-[360px] overflow-hidden rounded-[22px] border border-cyan/25 bg-[#07111f] shadow-2xl"
                 initial={{ opacity: 0, x: 30 }}
                 animate={{ opacity: 1, x: 0 }}
                 exit={{ opacity: 0, x: 30 }}
@@ -140,7 +140,7 @@ export default function Page() {
                   type="button"
                   onClick={() => clearNavigationRoute()}
                   aria-label="End navigation"
-                  className="absolute right-2 top-2 z-[1001] grid h-9 w-9 place-items-center rounded-full border border-white/15 bg-[#07111f]/85 text-[15px] font-black text-white shadow-lg backdrop-blur transition active:scale-95"
+                  className="absolute right-1.5 top-1.5 z-[1001] grid h-6 w-6 place-items-center rounded-full border border-white/15 bg-[#07111f]/85 text-[11px] font-black text-white shadow-lg backdrop-blur transition active:scale-95"
                 >
                   ✕
                 </button>

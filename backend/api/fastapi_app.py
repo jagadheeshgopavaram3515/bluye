@@ -121,6 +121,20 @@ def create_app() -> FastAPI:
         trace.init("MobileGPS")
         asyncio.create_task(dashboard.run_watchdog())
         asyncio.create_task(route_manager.run_monitoring_loop())
+        # Background-intelligence bus (Bluye V2): runs entirely after each turn.
+        # Isolated so a failure here never affects the conversation pipeline.
+        try:
+            from assistant.events import start_background_intelligence
+            start_background_intelligence()
+        except Exception as exc:  # noqa: BLE001
+            trace.failure("BACKGROUND_INTELLIGENCE_START", exc)
+        # Companion Reminder Worker: speaks routine nudges via the existing TTS
+        # path only while a frontend is connected. Async, never blocks a turn.
+        try:
+            from assistant.reminders.companion import run_reminder_loop
+            asyncio.create_task(run_reminder_loop())
+        except Exception as exc:  # noqa: BLE001
+            trace.failure("REMINDER_WORKER_START", exc)
 
     @app.on_event("shutdown")
     async def _trace_summary() -> None:

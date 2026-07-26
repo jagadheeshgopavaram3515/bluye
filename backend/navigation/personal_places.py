@@ -16,6 +16,7 @@ import json
 import os
 import re
 import threading
+import time
 
 from api import trace
 from assistant import config
@@ -88,22 +89,44 @@ def get(slot: str) -> dict | None:
     return get_all().get(_normalise_slot(slot))
 
 
-def set_place(slot: str, name: str, latitude: float, longitude: float) -> dict:
-    """Create/replace a personal place. Returns the stored record."""
+def set_place(
+    slot: str,
+    name: str,
+    latitude: float,
+    longitude: float,
+    *,
+    aliases: list[str] | None = None,
+    source: str = "api",
+) -> dict:
+    """Create/replace a personal place. Returns the stored record.
+
+    The fixed-slot model already guarantees exactly ONE active place per type
+    (setting a slot overwrites the previous one), so there is never a duplicate
+    active Home/Office/Gym/Cafe. Records are enriched with ``aliases`` and
+    created/updated timestamps and an ``active`` flag; these fields are optional
+    and older records without them still load and resolve unchanged.
+    """
     key = _normalise_slot(slot)
     if key not in SLOTS:
         raise ValueError(f"unknown personal-place slot: {slot!r} (allowed: {SLOTS})")
-    record = {
-        "name": str(name or key.replace("_", " ").title()),
-        "latitude": float(latitude),
-        "longitude": float(longitude),
-    }
+    now = time.time()
     with _lock:
         data = _load()
+        prev = data.get(key) or {}
+        record = {
+            "name": str(name or key.replace("_", " ").title()),
+            "latitude": float(latitude),
+            "longitude": float(longitude),
+            "aliases": list(aliases) if aliases else list(prev.get("aliases", [])),
+            "active": True,
+            "source": source,
+            "created_at": prev.get("created_at", now),
+            "updated_at": now,
+        }
         data[key] = record
         _save(data)
-    log.info("PERSONAL_PLACE_SET slot=%s name=%r (%.6f, %.6f)",
-             key, record["name"], record["latitude"], record["longitude"])
+    log.info("PERSONAL_PLACE_SET slot=%s name=%r (%.6f, %.6f) source=%s",
+             key, record["name"], record["latitude"], record["longitude"], source)
     return record
 
 

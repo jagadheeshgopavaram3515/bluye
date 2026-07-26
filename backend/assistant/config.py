@@ -402,6 +402,23 @@ PERSONAL_PLACES_FILE = _get(
     "PERSONAL_PLACES_FILE", os.path.join(DATA_DIR, "personal_places.json"))
 NAVIGATION_HISTORY_FILE = _get(
     "NAVIGATION_HISTORY_FILE", os.path.join(DATA_DIR, "navigation_history.json"))
+# Learned routines (Bluye V2 background intelligence): "I go to the gym at 5:30".
+ROUTINES_FILE = _get("ROUTINES_FILE", os.path.join(DATA_DIR, "routines.json"))
+# Companion Reminder Worker: speaks a natural nudge (via the existing TTS path)
+# when it's time to leave for a routine. NO external notifications; only speaks
+# while Bluye is running AND a frontend is connected.
+REMINDER_ENABLED = _get("REMINDER_ENABLED", "true").lower() == "true"
+REMINDER_CHECK_INTERVAL_S = float(_get("REMINDER_CHECK_INTERVAL_S", "30"))
+REMINDER_BUFFER_MIN = float(_get("REMINDER_BUFFER_MIN", "10"))
+# How long after the ideal reminder moment we may still speak it (e.g. Bluye was
+# busy or the app opened late). Beyond this window the reminder is skipped.
+REMINDER_WINDOW_MIN = float(_get("REMINDER_WINDOW_MIN", "20"))
+# Fallback travel time when it can't be computed (no saved place / no GPS / ORS
+# down). 0 = just use the buffer.
+REMINDER_DEFAULT_TRAVEL_MIN = float(_get("REMINDER_DEFAULT_TRAVEL_MIN", "0"))
+# Only compute (blocking) travel time once a routine is within this lead window,
+# so we never call the router all day long.
+REMINDER_MAX_LEAD_MIN = float(_get("REMINDER_MAX_LEAD_MIN", "150"))
 NAVIGATION_HISTORY_MAX_PLACES = int(_get("NAVIGATION_HISTORY_MAX_PLACES", "200"))
 NAVIGATION_HISTORY_VISITS_FOR_MAX_SCORE = int(_get("NAVIGATION_HISTORY_VISITS_FOR_MAX_SCORE", "20"))
 NAVIGATION_MONITOR_ENABLED = _get("NAVIGATION_MONITOR_ENABLED", "true").lower() == "true"
