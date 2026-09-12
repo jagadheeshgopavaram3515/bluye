@@ -14,7 +14,11 @@ load_dotenv(find_dotenv(usecwd=True))
 
 def _get(key: str, default: str = "") -> str:
     val = os.getenv(key, default)
-    return val.strip() if val else default
+    if val:
+        val = val.strip()
+        if (val.startswith('"') and val.endswith('"')) or (val.startswith("'") and val.endswith("'")):
+            val = val[1:-1].strip()
+    return val if val else default
 
 
 # ---------------------------------------------------------------- API keys
@@ -35,6 +39,23 @@ GEMINI_API_KEYS = [
 if not any(GEMINI_API_KEYS) and GOOGLE_API_KEY:
     GEMINI_API_KEYS = [GOOGLE_API_KEY]
 GEMINI_KEY_COOLDOWN_S = float(_get("GEMINI_KEY_COOLDOWN_S", "60"))
+# Autonomous Gemini Model & Discovery configuration
+GEMINI_MODEL_POLICY = _get("GEMINI_MODEL_POLICY", "auto")
+GEMINI_PRIMARY_MODEL = _get("GEMINI_PRIMARY_MODEL", _get("GEMINI_MODEL", "gemini-flash-lite-latest"))
+GEMINI_REGISTRY_CACHE_TTL_S = float(_get("GEMINI_REGISTRY_CACHE_TTL_S", "86400"))
+GEMINI_REGISTRY_FILE = _get("GEMINI_REGISTRY_FILE", "")
+
+
+def get_workload_model(env_key: str, profile: str = "BACKGROUND_TEXT", fallback: str | None = None) -> str:
+    """Resolve auxiliary workload model: env override -> registry profile -> primary fallback."""
+    val = _get(env_key)
+    if val and val != "gemini-2.5-flash-lite":
+        return val
+    try:
+        from assistant.llm.gemini_registry import GEMINI_REGISTRY
+        return GEMINI_REGISTRY.get_model_for_profile(profile)
+    except Exception:
+        return fallback or GEMINI_PRIMARY_MODEL
 ASSISTANT_NAME = _get("ASSISTANT_NAME", "Bluey")
 # The one person Bluey treats as its bonded companion.  A shared microphone is
 # not proof of identity: other people can talk through the same input channel.
@@ -113,8 +134,8 @@ SEMANTIC_ENDPOINT_SILENCE_MS = int(_get("SEMANTIC_ENDPOINT_SILENCE_MS", "240"))
 # stay on Whisper; any failure falls back to Whisper. OFF by default — each
 # conversational turn costs one extra Gemini call (mind the rate limits).
 HYBRID_STT = _get("HYBRID_STT", "false").lower() == "true"
-HYBRID_STT_MODEL = _get("HYBRID_STT_MODEL", "gemini-2.5-flash-lite")
-HYBRID_STT_TIMEOUT_S = float(_get("HYBRID_STT_TIMEOUT_S", "3.0"))
+HYBRID_STT_MODEL = get_workload_model("HYBRID_STT_MODEL", "LOW_LATENCY_TEXT")
+HYBRID_STT_TIMEOUT_S = float(_get("HYBRID_STT_TIMEOUT_S", "45.0"))
 
 # ---------------------------------------------------------------- TTS
 # Backend: "edge" (Edge-TTS, default) or "piper" (local, calm British BLUYE).
@@ -163,6 +184,8 @@ MOBILE_GPS_TIMEOUT_SECONDS = float(_get("MOBILE_GPS_TIMEOUT_SECONDS", "20"))
 
 # ---------------------------------------------------------------- Files
 DATA_DIR = _get("DATA_DIR", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if not GEMINI_REGISTRY_FILE:
+    GEMINI_REGISTRY_FILE = os.path.join(DATA_DIR, "gemini_model_registry.json")
 NAME_FILE = os.path.join(DATA_DIR, "user_name.txt")
 MEMORY_FILE = os.path.join(DATA_DIR, "memory.json")
 CONVERSATION_HISTORY_FILE = os.path.join(DATA_DIR, "conversation_history.json")
@@ -210,7 +233,7 @@ MEMORY_CONTEXT_MAX_CHARS = int(_get("MEMORY_CONTEXT_MAX_CHARS", "2600"))
 MEMORY_VECTOR_MAX_ENTRIES = int(_get("MEMORY_VECTOR_MAX_ENTRIES", "5000"))
 # LLM-based extraction/consolidation (small/fast model — never the turn model).
 MEMORY_EXTRACTION = _get("MEMORY_EXTRACTION", "true").lower() == "true"
-MEMORY_EXTRACTION_MODEL = _get("MEMORY_EXTRACTION_MODEL", "gemini-2.5-flash-lite")
+MEMORY_EXTRACTION_MODEL = get_workload_model("MEMORY_EXTRACTION_MODEL", "BACKGROUND_TEXT")
 
 # ---------------------------------------------------------------- Natural voice
 ENABLE_FILLERS = _get("ENABLE_FILLERS", "false").lower() == "true"  # legacy emotion fillers
@@ -223,7 +246,7 @@ STREAM_MAX_WORDS = int(_get("STREAM_MAX_WORDS", "18"))
 # Dynamic, LLM-generated "listening" sounds ("hmm"/"yeah"/"I see") played while
 # the USER is still speaking. A separate fast model — never the main turn LLM.
 ENABLE_BACKCHANNEL = _get("ENABLE_BACKCHANNEL", "true").lower() == "true"
-BACKCHANNEL_MODEL = _get("BACKCHANNEL_MODEL", "gemini-2.5-flash-lite")
+BACKCHANNEL_MODEL = get_workload_model("BACKCHANNEL_MODEL", "LOW_LATENCY_TEXT")
 BACKCHANNEL_VOLUME = float(_get("BACKCHANNEL_VOLUME", "0.7"))     # 0..1 softer than speech
 BACKCHANNEL_MIN_GAP_S = float(_get("BACKCHANNEL_MIN_GAP_S", "4.0"))
 BACKCHANNEL_MAX_PER_TURN = int(_get("BACKCHANNEL_MAX_PER_TURN", "3"))
@@ -254,7 +277,7 @@ REALTIME_CONTEXT_MAX_CHARS = int(_get("REALTIME_CONTEXT_MAX_CHARS", "3500"))
 # Optional pre-summarisation pass on a small/fast model (extra LLM call — OFF by
 # default to protect rate limits; Gemini already summarises the injected context).
 REALTIME_SUMMARIZE = _get("REALTIME_SUMMARIZE", "false").lower() == "true"
-REALTIME_SUMMARIZER_MODEL = _get("REALTIME_SUMMARIZER_MODEL", "gemini-2.5-flash-lite")
+REALTIME_SUMMARIZER_MODEL = get_workload_model("REALTIME_SUMMARIZER_MODEL", "BACKGROUND_TEXT")
 REALTIME_SUMMARIZER_TIMEOUT_S = float(_get("REALTIME_SUMMARIZER_TIMEOUT_S", "6.0"))
 # Disk cache of fetched context, keyed by query hash. TTL per query class.
 REALTIME_CACHE_DIR = _get("REALTIME_CACHE_DIR", os.path.join(DATA_DIR, "cache"))
@@ -275,12 +298,12 @@ TOOLS_LOG_FILE = _get("TOOLS_LOG_FILE", os.path.join(DATA_DIR, "logs", "tools.lo
 # deterministic intent matcher runs (no extra LLM call).
 TOOLS_GEMINI_SELECTION = _get("TOOLS_GEMINI_SELECTION", "true").lower() == "true"
 # Small/fast model for tool selection — never the main turn model.
-TOOLS_SELECTION_MODEL = _get("TOOLS_SELECTION_MODEL", "gemini-2.5-flash-lite")
+TOOLS_SELECTION_MODEL = get_workload_model("TOOLS_SELECTION_MODEL", "STRUCTURED_JSON")
 TOOLS_SELECTION_TIMEOUT_S = float(_get("TOOLS_SELECTION_TIMEOUT_S", "4.0"))
 # After a tool runs, ask Gemini to phrase the spoken reply in Bluye's voice.
 # When false (or on any failure) the tool's own message is spoken directly.
 TOOLS_NATURAL_RESPONSE = _get("TOOLS_NATURAL_RESPONSE", "true").lower() == "true"
-TOOLS_RESPONSE_MODEL = _get("TOOLS_RESPONSE_MODEL", "gemini-2.5-flash-lite")
+TOOLS_RESPONSE_MODEL = get_workload_model("TOOLS_RESPONSE_MODEL", "STRUCTURED_JSON")
 TOOLS_RESPONSE_TIMEOUT_S = float(_get("TOOLS_RESPONSE_TIMEOUT_S", "3.0"))
 
 # ---- Browser tools (Playwright) ----
@@ -324,7 +347,7 @@ HEALTH_LOG_HEARTBEAT = _get("HEALTH_LOG_HEARTBEAT", "false").lower() == "true"
 # Set DEST_RESOLVER_ENABLED=false to disable the layer and behave exactly as before.
 DEST_RESOLVER_ENABLED = _get("DEST_RESOLVER_ENABLED", "true").lower() == "true"
 # Small/fast model — this is a short normalisation call, never the main turn model.
-DEST_RESOLVER_MODEL = _get("DEST_RESOLVER_MODEL", "gemini-2.5-flash-lite")
+DEST_RESOLVER_MODEL = get_workload_model("DEST_RESOLVER_MODEL", "LOW_LATENCY_TEXT")
 # Minimum confidence to trust the LLM's canonical name; otherwise fall back.
 DEST_RESOLVER_MIN_CONFIDENCE = float(_get("DEST_RESOLVER_MIN_CONFIDENCE", "0.55"))
 DEST_RESOLVER_TIMEOUT_S = float(_get("DEST_RESOLVER_TIMEOUT_S", "5.0"))

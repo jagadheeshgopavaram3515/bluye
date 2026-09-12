@@ -140,6 +140,7 @@ class GeminiClient:
     def __init__(self):
         self._client = GEMINI_API_CLIENT
         self.model = config.GEMINI_MODEL
+        self.model = getattr(config, "GEMINI_PRIMARY_MODEL", config.GEMINI_MODEL)
         # The app normally starts with Jagadheesh. If another person mentions
         # him in the third person, the session becomes guest-scoped until an
         # explicit "I am Jagadheesh" hand-back.
@@ -292,6 +293,17 @@ class GeminiClient:
         # so a momentary per-minute cap doesn't turn into "I can't do that".
         models = [self.model] + [m for m in config.GEMINI_FALLBACK_MODELS
                                  if m and m != self.model]
+        # Try the primary model, then fall back to dynamic verified models on rate-limit (429)
+        # or model retirement (404), so momentary limits or Google deprecations don't fail the turn.
+        try:
+            from assistant.llm.gemini_registry import GEMINI_REGISTRY
+            discovered_fallbacks = GEMINI_REGISTRY.get_fallback_models()
+        except Exception:
+            discovered_fallbacks = []
+
+        candidate_fallbacks = discovered_fallbacks or config.GEMINI_FALLBACK_MODELS
+        primary = self.model or getattr(config, "GEMINI_PRIMARY_MODEL", "gemini-flash-lite-latest")
+        models = [primary] + [m for m in candidate_fallbacks if m and m != primary]
         last_err = None
         for model in models:
             buffer = ""
@@ -331,8 +343,40 @@ class GeminiClient:
                     # FIX I: 429 mid-stream — don't restart on another model and
                     # repeat speech. Keep what we already said and persist it.
                     log.warning("Gemini 429 mid-stream — completing with partial response")
+                # MID-STREAM INVARIANT: Once tokens have been yielded to TTS, NEVER retry/restart
+                if yielded:
+                    log.warning("Gemini error mid-stream after speech started — completing with partial response")
                     self._remember_current_speaker(user_text, " ".join(full))
                     return
+
+                err_str = str(e)
+                is_429 = "RESOURCE_EXHAUSTED" in err_str or "429" in err_str
+                is_unsupported = ("NOT_FOUND" in err_str or "404" in err_str
+                                  or "NO LONGER AVAILABLE" in err_str.upper())
+
+                if (is_429 or is_unsupported) and not yielded:
+                    if is_unsupported:
+                        try:
+                            from assistant.llm.gemini_keys import GEMINI_KEY_MANAGER
+                            from assistant.llm.gemini_registry import GEMINI_REGISTRY
+                            msg_upper = err_str.upper()
+                            is_explicit_retirement = (
+                                "HAS BEEN RETIRED" in msg_upper
+                                or "IS DEPRECATED AND REMOVED" in msg_upper
+                                or "MODEL NOT RECOGNIZED" in msg_upper
+                            )
+                            if is_explicit_retirement or GEMINI_KEY_MANAGER.is_model_unsupported_on_all_keys(model):
+                                GEMINI_REGISTRY.retire_model(model)
+                            else:
+                                log.info("[Gemini] Model %s unsupported for current key — falling through to next candidate without global retirement", model)
+                        except Exception:
+                            pass
+                    if is_429 and config.GEMINI_RATE_LIMIT_DELAY > 0:
+                        log.info("Gemini 429 — backing off %.1fs before next model",
+                                 config.GEMINI_RATE_LIMIT_DELAY)
+                        time.sleep(config.GEMINI_RATE_LIMIT_DELAY)
+                    continue
+
                 if not yielded:
                     yield self._fallback(user_text, e)
                 return
