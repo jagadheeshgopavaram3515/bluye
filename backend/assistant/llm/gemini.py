@@ -21,6 +21,8 @@ from assistant.core.log import get
 from assistant.llm.gemini_keys import GEMINI_API_CLIENT
 from assistant.memory import store
 from assistant.realtime import RealTimeManager
+from assistant.realtime.manager import RealtimeStatus, RealtimeOutcome
+from assistant.realtime.query import understand
 from assistant.time_context import now as local_now
 
 log = get("gemini")
@@ -280,14 +282,21 @@ class GeminiClient:
         streams normally — instead of reading back a raw search snippet.
         Timeless queries ("what is Python") skip the search entirely.
         """
-        realtime_context = ""
         if self.realtime.needs_realtime(user_text):
             try:
-                realtime_context = self.realtime.get_realtime_context(user_text)
-            except Exception as e:
-                log.warning("[REALTIME] context fetch failed, using base knowledge: %s", e)
+                outcome = self.realtime.lookup(user_text)
+            except Exception as exc:
+                # Explicit realtime intent must never fall back to model memory.
+                log.warning("[REALTIME] lookup unavailable type=%s", type(exc).__name__)
+                outcome = RealtimeOutcome("lookup-error", understand(user_text, local_now(), config.REALTIME_GL), RealtimeStatus.SEARCH_UNAVAILABLE)
+            if outcome.status != RealtimeStatus.SUCCESS:
+                self.realtime.record_answer(outcome, 0, outcome.status.value)
+                yield outcome.failure_reply()
+                return
+            yield from self._realtime_answer(user_text, outcome)
+            return
 
-        prompt = self._build_prompt(user_text, realtime_context=realtime_context)
+        prompt = self._build_prompt(user_text)
 
         # Try the primary model, then fall back to others on a rate-limit (429),
         # so a momentary per-minute cap doesn't turn into "I can't do that".
@@ -387,6 +396,26 @@ class GeminiClient:
 
         # Every model was rate-limited.
         yield self._fallback(user_text, last_err)
+
+    def _realtime_answer(self, user_text, outcome):
+        """Retrieved evidence enters generation; failures use source wording."""
+        start = time.perf_counter()
+        status = "SUCCESS"
+        try:
+            prompt = self._build_prompt(user_text, realtime_context=outcome.context)
+            log.info("[REALTIME_CONTEXT] request_id=%s evidence_results=%s context_chars=%s gemini_called=true", outcome.request_id, len(outcome.evidence), len(outcome.context))
+            response = self._client.models.generate_content_stream(model=self.model, contents=prompt)
+            reply = "".join(getattr(chunk, "text", "") or "" for chunk in response).strip()
+            if not reply:
+                status = "EVIDENCE_REPLY"
+                reply = outcome.evidence_reply()
+        except Exception as exc:
+            log.warning("[REALTIME] generation failed type=%s", type(exc).__name__)
+            status = "EVIDENCE_REPLY"
+            reply = outcome.evidence_reply()
+        self.realtime.record_answer(outcome, (time.perf_counter()-start)*1000, status)
+        self._remember_current_speaker(user_text, reply)
+        yield reply
 
     @staticmethod
     def _fallback(prompt: str, error: Exception) -> str:

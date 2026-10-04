@@ -29,27 +29,34 @@ _STRIP_TAGS = ("script", "style", "nav", "footer", "header", "aside", "form",
 
 
 class SourceExtractor:
-    def extract(self, url: str) -> str:
+    def extract(self, url: str, timeout=None) -> str:
         """Return cleaned main-content text for a URL (capped), or ""."""
         if not url:
             return ""
-        text = self._via_trafilatura(url)
+        html = self._fetch(url) if timeout is None else self._fetch(url, timeout)
+        if not html:
+            return ""
+        text = self._via_trafilatura(html)
         if not text:
-            html = self._fetch(url)
-            if not html:
-                return ""
             text = self._via_readability(html) or self._via_bs4(html)
         text = _WS_RE.sub(" ", text or "").strip()
         if len(text) > config.REALTIME_EXTRACT_MAX_CHARS:
-            text = text[: config.REALTIME_EXTRACT_MAX_CHARS].rsplit(" ", 1)[0] + "…"
+            # Keep dated measurement context that otherwise falls below the cap.
+            # These are source dates, never a timestamp fabricated at retrieval.
+            from assistant.realtime.query import DATE
+            dates = list(DATE.finditer(text))[:3]
+            tail = " ".join(text[max(0, d.start()-70):min(len(text), d.end()+100)] for d in dates)
+            limit = max(200, config.REALTIME_EXTRACT_MAX_CHARS-len(tail)-30)
+            text = text[:limit].rsplit(" ", 1)[0] + "… Source date context: " + tail
         return text
 
     # -- fetch ---------------------------------------------------------------
-    def _fetch(self, url: str) -> str:
+    def _fetch(self, url: str, timeout=None) -> str:
         try:
             import requests
             resp = requests.get(url, headers=_HEADERS,
-                                timeout=config.REALTIME_FETCH_TIMEOUT_S)
+                                timeout=min(config.REALTIME_FETCH_TIMEOUT_S, timeout) if timeout is not None else config.REALTIME_FETCH_TIMEOUT_S)
+            resp.raise_for_status()
             ctype = resp.headers.get("Content-Type", "")
             if "html" not in ctype and ctype:
                 return ""
@@ -59,14 +66,11 @@ class SourceExtractor:
             return ""
 
     # -- extractors (most → least capable) -----------------------------------
-    def _via_trafilatura(self, url: str) -> str:
+    def _via_trafilatura(self, html: str) -> str:
         try:
             import trafilatura  # type: ignore
-            downloaded = trafilatura.fetch_url(url)
-            if not downloaded:
-                return ""
             return trafilatura.extract(
-                downloaded, include_comments=False, include_tables=False) or ""
+                html, include_comments=False, include_tables=True) or ""
         except Exception as e:
             log.debug("[REALTIME] trafilatura unavailable/failed: %s", e)
             return ""

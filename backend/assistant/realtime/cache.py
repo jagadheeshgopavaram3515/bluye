@@ -62,3 +62,42 @@ def put_cached(query: str, kind: str, context: str) -> None:
             )
     except Exception as e:
         log.debug("[REALTIME] cache write failed: %s", e)
+
+
+def get_evidence(query: str, kind: str, ttl_s: int):
+    """Only v3 successful evidence records are eligible for revalidation."""
+    try:
+        with open(_path(query, kind), encoding="utf-8") as stream:
+            record = json.load(stream)
+        age = time.time() - float(record.get("ts", 0))
+        if record.get("schema") != 5 or record.get("status") != "SUCCESS" or not 0 <= age <= ttl_s:
+            return None
+        if not isinstance(record.get("evidence"), list) or not record["evidence"]:
+            return None
+        return record
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def put_evidence(query: str, kind: str, provider: str, evidence):
+    """Persist only usable evidence; legacy context caches remain ineligible."""
+    from dataclasses import asdict
+    usable = [e for e in evidence if e.usable][:3]
+    if not usable:
+        return
+    try:
+        os.makedirs(config.REALTIME_CACHE_DIR, exist_ok=True)
+        path = _path(query, kind)
+        # Atomic replacement prevents another turn from reading a partial JSON file.
+        import tempfile
+        temp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=config.REALTIME_CACHE_DIR, delete=False) as stream:
+                temp_path = stream.name
+                json.dump({"schema": 5, "status": "SUCCESS", "provider": provider, "ts": time.time(), "evidence": [asdict(e) for e in usable]}, stream, ensure_ascii=False)
+            os.replace(temp_path, path)
+        finally:
+            if temp_path and os.path.exists(temp_path):
+                os.unlink(temp_path)
+    except (OSError, ValueError, TypeError):
+        log.debug("[REALTIME] evidence cache write failed")
