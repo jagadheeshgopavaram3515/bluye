@@ -11,6 +11,7 @@ COLLECTION = r"\b(?:collections?|collect(?:ed)?|box\s*office|earnings?|gross(?:e
 WEATHER = r"\b(?:weather|temperature|forecast|rain)\b|వాతావరణ|వర్షం|ఉష్ణోగ్రత|मौसम|तापमान"
 NEWS = r"\b(?:news|headlines?|happened|breaking|updates?)\b|న్యూస్|వార్త|खबर|ख़बर|समाचार"
 PRICE = r"\b(?:price|rate|cost|worth)\b|ధర|రేటు|कीमत|भाव|दाम"
+OFFERS = r"\b(?:offers?|discounts?|deals?|promotions?|coupons?|cashback|availability|available|in stock|out of stock)\b|ఆఫర్|ఆఫర్లు|ఆఫర్స్|డిస్కౌంట్|తగ్గింపు|అందుబాటులో|ఆఫర్ల|ऑफर|छूट|उपलब्ध"
 SPORT = r"\b(?:match|score|won|winner|sports?|cricket|football)\b|మ్యాచ్|గెలిచ|స్కోర్|मैच|जीत|स्कोर"
 RELEASE = r"\b(?:releas\w*|launch\w*)\b|విడుదల|రిలీజ్|रिलीज़|रिलीज"
 REVIEW = r"\b(?:reviews?|rating|reception|public talk|reactions?)\b|రివ్యూ|సమీక్ష|रिव्यू|समीक्षा"
@@ -130,6 +131,8 @@ def understand(text, now: datetime, country=""):
     elif MOVIE.search(q) or has(q, COLLECTION):
         topic, kind = "movie", "movie"
         metric = "box_office_collection" if has(q, COLLECTION) else "release" if has(q, RELEASE) else "reception" if has(q, r"public talk|reception|reactions?|\bdoing\b|\bperforming\b") else "review" if has(q, REVIEW) else ""
+    elif has(q, OFFERS):
+        topic, metric, kind = "product", "offers", "product"
     elif has(q, PRICE) or has(q, r"\b(?:stocks?|shares?|bitcoin|crypto|sensex|nifty)\b"):
         topic, metric, kind = "price", "price", "product"
     elif has(q, SPORT):
