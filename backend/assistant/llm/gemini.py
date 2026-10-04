@@ -215,6 +215,18 @@ class GeminiClient:
         # context when the user's question needs current information.
         if realtime_context:
             parts.append(realtime_context)
+            parts.append(
+                "REALTIME RESPONSE PRIORITY: These instructions take precedence over "
+                "personality, teasing, and conversation banter for this response. "
+                "FIRST answer the user's current question directly using the retrieved "
+                "evidence, with its source and relevant qualifications. THEN you may add "
+                "one short joke that does not introduce factual claims. Never replace "
+                "the answer with a joke or change the subject. If the evidence does not "
+                "confirm an offer, say clearly that you cannot confirm the offer. "
+                "If a showroom offer depends on location and the user's city or showroom "
+                "is unknown, ask which city or showroom; do not present another city's "
+                "offer as applying to the user. Keep the answer and optional joke concise."
+            )
         parts.append(
             "Respond ONLY to the user's CURRENT message below. Reply in the SAME "
             "language as THIS message — even if earlier messages or your memory are in "

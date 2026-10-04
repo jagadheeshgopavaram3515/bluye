@@ -25,10 +25,10 @@ def test_unmatched_questions_use_gemini_decision():
     assert client.models.generate_content.call_count == 2
 
 
-def test_classifier_failure_routes_to_search():
+def test_classifier_failure_stays_in_conversation():
     client = Mock()
     client.models.generate_content.side_effect = RuntimeError("provider unavailable")
-    assert RealTimeManager(client).needs_realtime("Tell me about showroom incentives")
+    assert not RealTimeManager(client).needs_realtime("Tell me about showroom incentives")
 
 
 def test_disabled_realtime_skips_classifier():
@@ -36,3 +36,15 @@ def test_disabled_realtime_skips_classifier():
     with patch("assistant.realtime.manager.config.REALTIME_ENABLED", False):
         assert not RealTimeManager(client).needs_realtime("Yamaha offers")
     client.models.generate_content.assert_not_called()
+
+
+def test_classifier_timeout_does_not_force_search():
+    client = Mock()
+    with patch("assistant.realtime.manager._bounded_call", side_effect=TimeoutError):
+        assert not RealTimeManager(client).needs_realtime("Bluetooth okavela bikes ki AI integrate cheskoni personality teskoni matladte ela untundi?")
+
+
+def test_classifier_invalid_response_does_not_force_search():
+    client = Mock()
+    client.models.generate_content.return_value = SimpleNamespace(text="uncertain")
+    assert not RealTimeManager(client).needs_realtime("hello there")
