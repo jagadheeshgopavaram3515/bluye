@@ -43,7 +43,8 @@ log = get("memory.engine")
 _PERSONAL_CONTEXT_RE = re.compile(
     r"\b(?:about me|my profile|what do i|where do i|who am i|do you remember|"
     r"remember when|remember that|last time|earlier i|my favorite|my favourite|"
-    r"my goal|my project|my routine|my habit|my interest|my location)\b", re.I)
+    r"my goal|my project|my routine|my habit|my interest|my location|"
+    r"gym|timing|schedule|preference|like|dislike|habit)\b", re.I)
 
 
 def _p(name: str) -> str:

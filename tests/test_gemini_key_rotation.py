@@ -55,7 +55,8 @@ def test_gemini_models_proxy_retries_and_exhausts_keys():
     client2.models.generate_content.side_effect = RuntimeError("429")
     with patch("assistant.llm.gemini_keys.time.monotonic", return_value=0):
         manager.mark_rate_limited("key2")
-        assert manager.current_key() is None
+        # Cooldowns are model-scoped; ask for the model that exhausted both keys.
+        assert manager.current_key("model") is None
 
     with patch("assistant.llm.gemini_keys.time.monotonic", return_value=0):
         manager._unavailable_until = {"key1": 1000.0, "key2": 1000.0}

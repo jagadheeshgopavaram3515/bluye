@@ -29,6 +29,18 @@ def start_background_intelligence() -> None:
 
     # ---- register workers (each isolated; one bad import can't stop the rest) --
     try:
+        from assistant.memory import understanding
+        understanding.register(dispatcher)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("memory_understanding registration failed: %s", exc)
+
+    try:
+        from assistant.memory import canonical_worker
+        canonical_worker.register(dispatcher)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("canonical_memory_worker registration failed: %s", exc)
+
+    try:
         from navigation import place_worker
         place_worker.register(dispatcher)
     except Exception as exc:  # noqa: BLE001

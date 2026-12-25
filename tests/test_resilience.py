@@ -249,6 +249,51 @@ def test_memory_corruption_degrades_gracefully():
     assert R.safe_json_load(path, default={"topics": []}) == {"topics": []}
 
 
+def test_cloud_stt_hung_call_does_not_deadlock_next_turn():
+    """A stalled CloudSTT HTTP call must time out cleanly and never wedge future turns."""
+    from unittest.mock import patch
+    from types import SimpleNamespace
+    import numpy as np
+    from assistant import config
+    from assistant.stt.cloud import GeminiAudioSTT
+
+    stt = GeminiAudioSTT.__new__(GeminiAudioSTT)
+    stt.model = "gemini-test"
+    stt._types = SimpleNamespace(Part=SimpleNamespace(from_bytes=lambda data, mime_type: b"wav"))
+    stt._slots = threading.BoundedSemaphore(4)
+
+    gate = threading.Event()
+    calls = {"n": 0}
+
+    class FakeModels:
+        def generate_content(self, model=None, contents=None, config=None):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                gate.wait(timeout=2.0)  # hang past short timeout
+            return SimpleNamespace(text="hello bluye")
+
+    stt._client = SimpleNamespace(models=FakeModels())
+
+    class FakeRegistry:
+        def get_primary_model(self):
+            return "gemini-test"
+
+        def get_fallback_models(self):
+            return []
+
+    audio = np.zeros(1600, dtype=np.float32)
+    try:
+        with patch.object(config, "HYBRID_STT_TIMEOUT_S", 0.15), \
+             patch("assistant.llm.gemini_registry.GEMINI_REGISTRY", FakeRegistry()):
+            first = stt.transcribe(audio)
+            assert first is None
+            # Second turn must succeed immediately even while first thread is hung
+            second = stt.transcribe(audio)
+            assert second == "hello bluye"
+    finally:
+        gate.set()
+
+
 # ------------------------------------------------------------ script runner ---
 if __name__ == "__main__":
     import traceback

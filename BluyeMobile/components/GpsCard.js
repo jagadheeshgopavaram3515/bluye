@@ -9,6 +9,7 @@ const STATUS_LABELS = {
   [GPS_STATUS.ENABLED]: { text: 'GPS Enabled', color: COLORS.online },
   [GPS_STATUS.DISABLED]: { text: 'GPS Disabled', color: COLORS.offline },
   [GPS_STATUS.DENIED]: { text: 'Permission Denied', color: COLORS.offline },
+  [GPS_STATUS.BACKGROUND_DENIED]: { text: 'Background Denied', color: COLORS.offline },
   [GPS_STATUS.UNKNOWN]: { text: 'Unknown', color: COLORS.muted },
 };
 

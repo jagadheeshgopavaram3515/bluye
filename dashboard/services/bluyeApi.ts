@@ -483,3 +483,28 @@ export function connectDashboard(
     }
   };
 }
+
+// ---- mobile GPS diagnostics -------------------------------------------------
+export type MobileGpsStatus = {
+  available: boolean;
+  status: "available" | "timeout" | "no_fix" | string;
+  last_update_age_seconds: number | null;
+  last_update_timestamp: string | null;
+  last_update_epoch_seconds?: number | null;
+  timeout_seconds: number;
+  connected: boolean;
+  mobile_connected: boolean;
+  websocket_connected: boolean;
+  latitude: number | null;
+  longitude: number | null;
+  reason: string | null;
+};
+
+export const MOBILE_GPS_STATUS_PATH = "/api/mobile/gps-status";
+
+export async function fetchMobileGpsStatus(opts?: { base?: string }): Promise<MobileGpsStatus> {
+  const url = (opts?.base ?? API_BASE) + MOBILE_GPS_STATUS_PATH;
+  const res = await fetch(url, { cache: "no-store" });
+  if (!res.ok) throw new Error(`GPS status request failed: ${res.status}`);
+  return (await res.json()) as MobileGpsStatus;
+}

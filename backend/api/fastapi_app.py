@@ -1,8 +1,8 @@
 """
-FastAPI surface for Bluye v1.0 (ADDITIVE — the voice engine is frozen).
+FastAPI surface for Bluye v1.0 (ADDITIVE Ã¢â‚¬â€ the voice engine is frozen).
 
 This HTTP layer sits IN FRONT of the same, unchanged brain:
-  * /chat       reuses GeminiClient.stream() — the exact single Gemini generation
+  * /chat       reuses GeminiClient.stream() Ã¢â‚¬â€ the exact single Gemini generation
                 the CLI/voice turn makes (text in -> reply/emotion/language/mode).
   * /ws/chat    same brain, but STREAMS sentences as they are generated (desktop-
                 speed talking) and accepts mic audio (Bluye's own Telugu/Hindi STT).
@@ -13,13 +13,15 @@ server-side state (shared with /ws via api.runtime).
 
 Run it WITHOUT disturbing the voice app:
     python api_server.py                 # from backend/
-    # or: uvicorn api.fastapi_app:app --host 0.0.0.0 --port 8080
+    # or: uvicorn api.fastapi_app:app --host 0.0.0.0 --port 8085
 
 The voice/CLI entrypoint (main.py) is completely independent and unchanged.
 """
 from __future__ import annotations
 
 import os
+import time
+from datetime import datetime, timezone
 
 from fastapi import (
     FastAPI, File, HTTPException, Response, UploadFile, WebSocket, WebSocketDisconnect,
@@ -29,8 +31,10 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from api import bridge, runtime, trace
+from assistant import config
 from api.dashboard import dashboard
 from api.mobile_gps import mobile_gps, ws_mobile
+from api.phone_bridge import phone_bridge
 from api.websocket import ws_chat
 from navigation import clarification_agent, personal_places
 from navigation.route_manager import route_manager
@@ -45,7 +49,7 @@ class NavigationTestRequest(BaseModel):
 
 
 class PersonalPlaceRequest(BaseModel):
-    """Body for PUT /api/navigation/places/{slot} — a saved place (V4)."""
+    """Body for PUT /api/navigation/places/{slot} Ã¢â‚¬â€ a saved place (V4)."""
 
     name: str = Field("", description="Display label, e.g. 'Home'")
     latitude: float = Field(..., ge=-90, le=90)
@@ -58,7 +62,7 @@ class ClarificationChoiceRequest(BaseModel):
 
 async def ws_dashboard(ws: WebSocket) -> None:
     """Real-time dashboard state push. Sends the snapshot on connect, then every
-    change. The dashboard is a passive observer — it sends nothing back."""
+    change. The dashboard is a passive observer Ã¢â‚¬â€ it sends nothing back."""
     await ws.accept()
     client = getattr(ws, "client", None)
     cid = f"{getattr(client, 'host', '?')}:{getattr(client, 'port', '?')}"
@@ -159,7 +163,7 @@ def create_app() -> FastAPI:
     def chat(req: ChatRequest):
         message = req.message.strip()
 
-        # 1) Beast mode is deterministic state — handled BEFORE any Gemini call.
+        # 1) Beast mode is deterministic state Ã¢â‚¬â€ handled BEFORE any Gemini call.
         cmd = bridge.detect_beast_command(message)
         if cmd == "activate":
             runtime.beast.set(True)
@@ -172,7 +176,7 @@ def create_app() -> FastAPI:
         client = runtime.get_gemini_client()
         reply = " ".join(chunk for chunk in client.stream(message)).strip()
 
-        # 3) Derive the avatar fields locally — NO extra Gemini call.
+        # 3) Derive the avatar fields locally Ã¢â‚¬â€ NO extra Gemini call.
         return ChatResponse(
             reply=reply,
             emotion=bridge.derive_emotion(message, reply),
@@ -238,13 +242,56 @@ def create_app() -> FastAPI:
         """Latest phone GPS fix. `connected` is False after 10s of no updates."""
         return mobile_gps.snapshot()
 
+    @app.get("/api/mobile/gps-status")
+    def mobile_gps_status():
+        """Read-only GPS diagnostics derived from the existing mobile GPS state."""
+        snap = mobile_gps.snapshot()
+        last_update = snap.get("last_update")
+        age = None
+        timestamp = None
+        if last_update is not None:
+            try:
+                last_update_f = float(last_update)
+                age = max(0.0, time.time() - last_update_f)
+                timestamp = datetime.fromtimestamp(last_update_f, timezone.utc).isoformat()
+            except (TypeError, ValueError, OSError):
+                age = None
+                timestamp = None
+        connected = bool(snap.get("connected"))
+        has_fix = snap.get("latitude") is not None and snap.get("longitude") is not None
+        timeout_s = float(config.MOBILE_GPS_TIMEOUT_SECONDS)
+        if connected:
+            status = "available"
+            reason = None
+        elif has_fix:
+            status = "timeout"
+            reason = "No gps_update received within timeout threshold"
+        else:
+            status = "no_fix"
+            reason = "No gps_update has been received yet"
+        mobile_connected = phone_bridge.is_active()
+        return {
+            "available": connected,
+            "status": status,
+            "last_update_age_seconds": age,
+            "last_update_timestamp": timestamp,
+            "last_update_epoch_seconds": last_update,
+            "timeout_seconds": timeout_s,
+            "connected": connected,
+            "mobile_connected": mobile_connected,
+            "websocket_connected": mobile_connected,
+            "latitude": snap.get("latitude"),
+            "longitude": snap.get("longitude"),
+            "reason": reason,
+        }
+
     @app.get("/api/navigation/route")
     def navigation_route(response: Response):
         """Active real route (Phase 4B): polyline, ETA, remaining distance, next
-        instruction — computed live against the phone's latest GPS fix. `active`
+        instruction Ã¢â‚¬â€ computed live against the phone's latest GPS fix. `active`
         is False when no route is set. The ORS key is never exposed here.
 
-        Always the LIVE navigation_state snapshot — never a stale/cached route.
+        Always the LIVE navigation_state snapshot Ã¢â‚¬â€ never a stale/cached route.
         Explicit no-store headers stop any browser/proxy from serving an old
         route after the destination changes (STEP 4)."""
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
@@ -312,7 +359,7 @@ def create_app() -> FastAPI:
     app.add_api_websocket_route("/ws/chat", ws_chat)
     # Passive real-time state feed for the avatar dashboard.
     app.add_api_websocket_route("/ws/dashboard", ws_dashboard)
-    # Phone GPS provider → Pi navigation brain (receive-only location bridge).
+    # Phone GPS provider Ã¢â€ â€™ Pi navigation brain (receive-only location bridge).
     app.add_api_websocket_route("/ws/mobile", ws_mobile)
 
     return app

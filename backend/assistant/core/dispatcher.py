@@ -126,14 +126,15 @@ class Dispatcher(threading.Thread):
         # identical-in-a-row is dropped; a different text resets the counter.
         # Set BEFORE start_turn and NOT cleared on turn start — dispatch is
         # sequential, so clearing per-turn would let the next duplicate through.
-        if text and text.lower() == self._last_dispatched.lower():
+        if (config.GEMINI_ENABLE_REQUEST_DEDUPLICATION
+                and text and text.lower() == self._last_dispatched.lower()):
             self._last_dispatched_count += 1
             if self._last_dispatched_count >= 2:
                 log.warning("[DEDUP] dropping repeated: %r", text)
                 if tr.perf is not None:
                     tr.perf.trace("dropped_duplicate", text=repr(text[:40]))
                 return
-        else:
+        elif config.GEMINI_ENABLE_REQUEST_DEDUPLICATION:
             self._last_dispatched = text
             self._last_dispatched_count = 1
 

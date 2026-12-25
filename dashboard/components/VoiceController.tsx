@@ -16,8 +16,8 @@ const VAD_STOP = 0.018; // below this = silence
 // extra tolerance, so a mid-sentence pause in a long message won't cut it off.
 // The window is frozen the instant speech stops (see below) so it can never
 // inflate while we wait — that runaway was the source of the extra ~2s latency.
-const VAD_SILENCE_MS = 300; // base trailing silence — quick answers end this fast
-const VAD_SILENCE_MAX_MS = 1300; // cap once an utterance is long
+const VAD_SILENCE_MS = 650; // base trailing silence — quick answers end this fast
+const VAD_SILENCE_MAX_MS = 2000; // cap once an utterance is long
 const VAD_SILENCE_GROW_AFTER_MS = 1500; // speech shorter than this uses the base unchanged
 const VAD_SILENCE_GROW_MS_PER_SEC = 180; // +tolerance per second spoken beyond that
 const VAD_MIN_MS = 320; // shortest utterance that counts as speech
@@ -42,9 +42,10 @@ type NavigationGuidance = { text: string; turnId: string };
 export default function VoiceController({
   onPlaybackState,
 }: {
-  onPlaybackState?: (state: "speaking" | "idle", emotion?: string) => void;
+  onPlaybackState?: (state: "speaking" | "idle", emotion?: string, turnId?: string | null) => void;
 }) {
   const [needTap, setNeedTap] = useState(false);
+  const needTapRef = useRef(false);
   const wsRef = useRef<WebSocket | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const speakingRef = useRef(false);
@@ -88,7 +89,23 @@ export default function VoiceController({
             clearNavigationGuidance();
           } else if (m.type === "done" && m.reply && m.turn_id === currentTurnRef.current) {
             console.log("[CLIENT] received assistant reply"); // STAGE 12 (temp)
-            speak(m.reply, m.turn_id, m.avatar_emotion ?? "Talking");
+            console.log("[REACTION_DIAG] frontend_done", {
+              turn_id: m.turn_id,
+              avatar_emotion: m.avatar_emotion ?? "Talking",
+              emotional_reaction: m.emotional_decision?.reaction ?? "UNKNOWN",
+            });
+            const reactionEmotion = m.emotional_decision?.reaction === "HUNGRY"
+              ? "hungry"
+              : m.emotional_decision?.reaction === "LAUGH"
+                ? "laughing"
+                : m.avatar_emotion ?? "Talking";
+            console.log("[REACTION_AUDIT] websocket_done_received", {
+              turn_id: m.turn_id,
+              avatar_emotion: m.avatar_emotion ?? "Talking",
+              emotional_reaction: m.emotional_decision?.reaction ?? "NONE",
+              resolved_emotion: reactionEmotion,
+            });
+            speak(m.reply, m.turn_id, reactionEmotion);
           } else if (m.type === "command" && m.say && m.turn_id === currentTurnRef.current) {
             speak(m.say, m.turn_id, "Talking");
           } else if (m.type === "ignored" && m.turn_id === currentTurnRef.current) {
@@ -223,19 +240,102 @@ export default function VoiceController({
 
   // ---- TTS playback (Bluye's real voice) ----
   async function speak(text: string, turnId: string, emotion: string): Promise<boolean> {
+    const isGatedReaction = emotion === "hungry" || emotion === "laughing";
+    const postReactionEmotion = isGatedReaction ? "Talking" : emotion;
+    const mappedReaction = emotion === "laughing"
+      ? "LAUGH"
+      : emotion === "anger"
+        ? "MOCK_ANNOYED"
+        : emotion === "hungry"
+          ? "HUNGRY"
+          : "NONE";
+
     try {
-      const r = await fetch(API + "/tts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, turn_id: turnId }),
-      });
-      if (!r.ok) {
+      // Start LAUGH / HUNGRY reaction independently of /tts fetch so a TTS
+      // failure can never suppress a valid reaction or freeze avatar state.
+      const reactionGatePromise = isGatedReaction
+        ? new Promise<boolean>((resolve) => {
+            let settled = false;
+            const cleanup = () => {
+              window.removeEventListener("bluye-reaction-complete", onComplete);
+              window.clearTimeout(timer);
+            };
+            const finish = (ok: boolean) => {
+              if (settled) return;
+              settled = true;
+              cleanup();
+              resolve(ok);
+            };
+            const onComplete = (event: Event) => {
+              const detail = (event as CustomEvent<{ clip?: string; completed?: boolean; reason?: string; turnId?: string | null }>).detail;
+              if (detail?.clip !== emotion) {
+                console.log("[REACTION_AUDIT] stale_event_ignored", { turn_id: turnId, expected_clip: emotion, received_clip: detail?.clip });
+                return;
+              }
+              if (detail?.turnId && detail.turnId !== turnId) {
+                console.log("[REACTION_AUDIT] stale_event_ignored", { turn_id: turnId, received_turn_id: detail.turnId, clip: detail.clip });
+                return;
+              }
+              finish(detail.completed === true);
+            };
+            const timer = window.setTimeout(() => {
+              console.warn("[REACTION_AUDIT] reaction_timeout", { turn_id: turnId, emotion, timeout_ms: 30000 });
+              finish(false);
+            }, 30000);
+            window.addEventListener("bluye-reaction-complete", onComplete);
+            console.log("[REACTION_AUDIT] reaction_gate_started", { turn_id: turnId, emotion });
+            onPlaybackState?.("speaking", emotion, turnId);
+          })
+        : null;
+
+      let blob: Blob | null = null;
+      let ttsFailed = false;
+      try {
+        const r = await fetch(API + "/tts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text, turn_id: turnId }),
+        });
+        if (!r.ok) {
+          console.error("[REACTION_AUDIT] tts_http_error", { turn_id: turnId, status: r.status, emotion });
+          ttsFailed = true;
+        } else {
+          blob = await r.blob();
+        }
+      } catch (err) {
+        console.error("[REACTION_AUDIT] tts_fetch_error", {
+          turn_id: turnId,
+          emotion,
+          message: err instanceof Error ? err.message : String(err),
+        });
+        ttsFailed = true;
+      }
+
+      if (reactionGatePromise) {
+        const completed = await reactionGatePromise;
+        if (currentTurnRef.current !== turnId) {
+          console.warn("[REACTION_AUDIT] stale_event_ignored", { turn_id: turnId, stage: "after_reaction_gate", active_turn: currentTurnRef.current });
+          return false;
+        }
+        if (!completed && !ttsFailed) {
+          // A cancelled/failed reaction must not strand the reply.
+          onPlaybackState?.("speaking", "Talking", turnId);
+        }
+      }
+
+      if (ttsFailed || !blob) {
+        if (isGatedReaction && currentTurnRef.current === turnId) {
+          onPlaybackState?.("idle", undefined, turnId);
+        }
         wsSend({ type: "audio_end", turn_id: turnId, reason: "tts_error" });
         releaseTurn(turnId);
         return false;
       }
-      const blob = await r.blob();
-      if (currentTurnRef.current !== turnId) return false;
+
+      if (currentTurnRef.current !== turnId) {
+        console.warn("[REACTION_AUDIT] stale_event_ignored", { turn_id: turnId, stage: "after_tts_fetch", active_turn: currentTurnRef.current });
+        return false;
+      }
       const a = audioRef.current ?? new Audio();
       audioRef.current = a;
       a.onplay = () => {
@@ -245,13 +345,23 @@ export default function VoiceController({
         }
         if (playbackStartedRef.current) return;
         playbackStartedRef.current = true;
+        console.log("[REACTION_DIAG] frontend_playback_start", {
+          turn_id: turnId,
+          emotion: postReactionEmotion,
+          mapped_reaction: mappedReaction,
+        });
+        console.log("[REACTION_AUDIT] tts_onplay", {
+          turn_id: turnId,
+          emotion: postReactionEmotion,
+          original_reaction_emotion: emotion,
+          mapped_reaction: mappedReaction,
+        });
         speakingRef.current = true;
         // Drive the sibling avatar immediately from the browser's real audio
-        // event. The backend notification below remains authoritative, but its
-        // chat -> backend -> dashboard socket round trip must not leave the old
-        // listening clip visible after speech is already audible.
-        onPlaybackState?.("speaking", emotion);
-        wsSend({ type: "audio_start", turn_id: turnId, emotion });
+        // event. After a gated reaction completes, switch emotion to Talking so
+        // the reaction video/audio never restart over Edge TTS playback.
+        onPlaybackState?.("speaking", postReactionEmotion, turnId);
+        wsSend({ type: "audio_start", turn_id: turnId, emotion: postReactionEmotion });
         clearPlaybackHeartbeat();
         playbackHeartbeatRef.current = setInterval(
           () => wsSend({ type: "playback_heartbeat", turn_id: turnId }),
@@ -260,20 +370,21 @@ export default function VoiceController({
       };
       a.onended = () => {
         cooldownRef.current = performance.now() + ECHO_COOLDOWN_MS; // let echo die
-        onPlaybackState?.("idle");
+        onPlaybackState?.("idle", undefined, turnId);
         wsSend({ type: "audio_end", turn_id: turnId, reason: "ended" });
         releaseTurn(turnId);
       };
       a.onpause = () => {
         cooldownRef.current = performance.now() + ECHO_COOLDOWN_MS;
         if (playbackStartedRef.current && currentTurnRef.current === turnId) {
-          onPlaybackState?.("idle");
+          onPlaybackState?.("idle", undefined, turnId);
           wsSend({ type: "audio_end", turn_id: turnId, reason: "paused" });
           releaseTurn(turnId);
         }
       };
       a.onerror = () => {
-        onPlaybackState?.("idle");
+        console.error("[REACTION_AUDIT] audio_error", { turn_id: turnId, source: "tts", emotion: postReactionEmotion });
+        onPlaybackState?.("idle", undefined, turnId);
         wsSend({ type: "audio_end", turn_id: turnId, reason: "playback_error" });
         releaseTurn(turnId);
       };
@@ -288,9 +399,17 @@ export default function VoiceController({
       const url = URL.createObjectURL(blob);
       lastUrlRef.current = url;
       a.src = url;
+      console.log("[REACTION_AUDIT] tts_play_called", {
+        turn_id: turnId,
+        emotion: postReactionEmotion,
+        original_reaction_emotion: emotion,
+      });
       await a.play(); // throws if autoplay is blocked
       return true;
     } catch {
+      if (isGatedReaction && currentTurnRef.current === turnId) {
+        onPlaybackState?.("idle", undefined, turnId);
+      }
       wsSend({ type: "audio_end", turn_id: turnId, reason: "playback_error" });
       releaseTurn(turnId);
       return false;
@@ -466,11 +585,13 @@ export default function VoiceController({
   async function start() {
     const mic = await initMic();
     if (!mic) {
+      needTapRef.current = true;
       setNeedTap(true);
       return;
     }
     const socketReady = await waitForWsOpen();
     if (!socketReady) {
+      needTapRef.current = true;
       setNeedTap(true);
       return;
     }
@@ -480,6 +601,7 @@ export default function VoiceController({
     busyRef.current = true;
     wsSend({ type: "avatar", turn_id: turnId, state: "thinking", emotion: "startup", reply: PICKUP_LINE });
     const ok = await speak(PICKUP_LINE, turnId, "startup"); // startup clip + pickup line, then idle
+    needTapRef.current = !ok;
     setNeedTap(!ok);
   }
 
@@ -487,7 +609,7 @@ export default function VoiceController({
   useEffect(() => {
     start();
     const onTap = () => {
-      if (needTap || !micStarted.current) start();
+      if (needTapRef.current || !micStarted.current) start();
     };
     window.addEventListener("pointerdown", onTap);
     return () => window.removeEventListener("pointerdown", onTap);

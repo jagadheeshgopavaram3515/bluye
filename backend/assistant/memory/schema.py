@@ -117,3 +117,24 @@ class EmotionRecord:
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+
+@dataclass
+class MemoryObject:
+    """Language-independent memory event consumed by background workers.
+
+    This is intentionally small and JSON-shaped. Workers should read ``type``,
+    ``confidence`` and ``payload`` instead of parsing the user's raw language.
+    """
+    id: str = field(default_factory=lambda: new_id("cm"))
+    type: str = ""
+    language: str = ""
+    confidence: float = 0.0
+    importance: int = 0
+    source: str = "conversation"
+    created_at: float = field(default_factory=now_ts)
+    updated_at: float = field(default_factory=now_ts)
+    payload: dict = field(default_factory=dict)
+
+    def to_dict(self) -> dict:
+        return asdict(self)

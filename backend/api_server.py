@@ -22,7 +22,7 @@ import uvicorn
 
 def main() -> None:
     host = os.getenv("BLUYE_API_HOST", "0.0.0.0")
-    port = int(os.getenv("BLUYE_API_PORT", "8080"))
+    port = int(os.getenv("BLUYE_API_PORT", "8085"))
     uvicorn.run("api.fastapi_app:app", host=host, port=port, log_level="info")
 
 

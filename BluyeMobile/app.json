@@ -2,7 +2,8 @@
   "expo": {
     "name": "BluyeMobile",
     "slug": "BluyeMobile",
-    "version": "1.0.0",
+    "scheme": "bluye",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -24,7 +25,25 @@
         "backgroundColor": "#ffffff"
       },
       "edgeToEdgeEnabled": true,
-      "permissions": ["ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"]
+      "usesCleartextTraffic": true,
+      "permissions": [
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_BACKGROUND_LOCATION",
+        "READ_CONTACTS",
+        "CALL_PHONE",
+        "MODIFY_AUDIO_SETTINGS",
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_LOCATION",
+        "POST_NOTIFICATIONS",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
+        "android.permission.READ_CONTACTS",
+        "android.permission.WRITE_CONTACTS"
+      ],
+      "package": "com.anonymous.BluyeMobile",
+      "versionCode": 3
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -33,9 +52,23 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Bluye uses your location to bridge phone GPS to the Raspberry Pi navigation display."
+          "locationWhenInUsePermission": "Bluye uses your location to bridge phone GPS to the Raspberry Pi navigation display.",
+          "locationAlwaysAndWhenInUsePermission": "Bluye needs background location to keep navigation and phone commands connected while the phone is locked.",
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true
+        }
+      ],
+      [
+        "expo-contacts",
+        {
+          "contactsPermission": "Bluye reads your contacts so you can say \"call Mom\" hands-free while riding."
         }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "8c50047f-dc7f-4fc0-8151-af0e0885a5a0"
+      }
+    }
   }
 }

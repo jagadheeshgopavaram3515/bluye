@@ -32,6 +32,21 @@ GEMINI_MODEL = _get("GEMINI_MODEL", "gemini-2.5-flash")
 GEMINI_FALLBACK_MODELS = [m.strip() for m in _get(
     "GEMINI_FALLBACK_MODELS", "gemini-2.5-flash-lite,gemini-flash-lite-latest"
 ).split(",") if m.strip()]
+GEMINI_MODEL_PRIORITY = [m.strip() for m in _get(
+    "GEMINI_MODEL_PRIORITY",
+    "gemini-flash-lite-latest,gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-2.5-flash-lite",
+).split(",") if m.strip()]
+GEMINI_ENABLE_LEGACY_FALLBACK = _get("GEMINI_ENABLE_LEGACY_FALLBACK", "true").lower() == "true"
+GEMINI_MAX_KEY_ATTEMPTS = int(_get("GEMINI_MAX_KEY_ATTEMPTS", "7"))
+GEMINI_MAX_MODEL_FALLBACKS = int(_get("GEMINI_MAX_MODEL_FALLBACKS", "3"))
+GEMINI_ENABLE_PROJECT_AWARE_ROUTING = _get("GEMINI_ENABLE_PROJECT_AWARE_ROUTING", "true").lower() == "true"
+GEMINI_ENABLE_QUOTA_TRACKING = _get("GEMINI_ENABLE_QUOTA_TRACKING", "true").lower() == "true"
+GEMINI_ENABLE_REQUEST_DEDUPLICATION = _get("GEMINI_ENABLE_REQUEST_DEDUPLICATION", "true").lower() == "true"
+GEMINI_ENABLE_MODEL_PROBES = _get("GEMINI_ENABLE_MODEL_PROBES", "false").lower() == "true"
+GEMINI_TRANSIENT_MAX_RETRIES = int(_get("GEMINI_TRANSIENT_MAX_RETRIES", "2"))
+GEMINI_TRANSIENT_BACKOFF_BASE_S = float(_get("GEMINI_TRANSIENT_BACKOFF_BASE_S", "0.25"))
+GEMINI_TRANSIENT_BACKOFF_MAX_S = float(_get("GEMINI_TRANSIENT_BACKOFF_MAX_S", "4.0"))
+GEMINI_KEY_PROJECT_IDS = [x.strip() for x in _get("GEMINI_KEY_PROJECT_IDS", "").split(",")]
 # Support up to 7 rotating Gemini API keys.
 GEMINI_API_KEYS = [
     _get(f"GEMINI_API_KEY_{i}") for i in range(1, 8)

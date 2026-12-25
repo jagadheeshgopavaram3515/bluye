@@ -54,8 +54,8 @@ function line(cls, who, text){
 }
 function setStatus(s){ statusEl.textContent = s; }
 
-// ---------- API base (works via http://localhost:8080 OR opened as a file://) ----------
-const API_HOST = (location.protocol==='file:' || !location.host) ? 'localhost:8080' : location.host;
+// ---------- API base (works via http://localhost:8085 OR opened as a file://) ----------
+const API_HOST = (location.protocol==='file:' || !location.host) ? 'localhost:8085' : location.host;
 const isHttps  = location.protocol==='https:';
 const httpBase = (isHttps?'https':'http')+'://'+API_HOST;
 const wsUrl    = (isHttps?'wss':'ws')+'://'+API_HOST+'/ws/chat';

@@ -29,6 +29,7 @@ const CLIP_FILE: Record<string, string> = {
   laughing: "laughing.mp4",
   sad: "sad.mp4",
   anger: "anger.mp4",
+  hungry: "hungry.mp4",
   curious: "curious.mp4",
   greeting: "comming close happly.mp4",
   goodbye: "goodbye.mp4",
@@ -37,22 +38,32 @@ const CLIP_FILE: Record<string, string> = {
   beastOut: "beast mode deactivation.mp4",
 };
 const clipSrc = (k: string) => "/videos/" + encodeURIComponent(CLIP_FILE[k]);
+const REACTION_AUDIO: Record<string, string> = {
+  laughing: "/audio/laughing.mp3",
+  anger: "/audio/anger.mp3",
+  hungry: "/audio/hunger.mp3",
+};
 
 // Clips that loop while active; everything else plays once and fires onEnded.
 const LOOPING = new Set([
   "idle", "listening", "thinking", "talking1", "talking2", "talking3",
-  "sad", "anger", "curious", "goodbye", "beastLoop",
+  "sad", "curious", "goodbye", "beastLoop",
 ]);
 const TALKING = ["talking1", "talking2", "talking3"];
+// Only laugh and hunger use the DOM-visible + media-ready gate before play().
+// Anger intentionally retains its existing direct playback path.
+const GATED_REACTIONS = new Set(["laughing", "hungry"]);
 
 export default function BluyeAvatar({
   state,
   emotion,
   mode,
+  turnId,
 }: {
   state: string;
   emotion: string;
   mode: string;
+  turnId?: string | null;
 }) {
   const refs = useRef<Record<string, HTMLVideoElement | null>>({});
   const [active, setActive] = useState<string>("startup");
@@ -63,18 +74,40 @@ export default function BluyeAvatar({
   const activeRef = useRef("startup");
   const startupStarted = useRef(false);
   const stateRef = useRef(state);
+  const turnIdRef = useRef<string | null>(turnId ?? null);
   const beastRef = useRef(false);
   const talkTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const exprTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const oneShotEnd = useRef<null | (() => void)>(null);
   const lastTalk = useRef<string>("");
+  const reactionRef = useRef<{ clip: string; token: number; turnId: string | null } | null>(null);
+  const reactionToken = useRef(0);
+  const reactionAudioRef = useRef<HTMLAudioElement | null>(null);
+  const reactionProgress = useRef<{ video: boolean; audio: boolean } | null>(null);
+  const pendingGatedPlay = useRef<{ clip: string; token: number } | null>(null);
+  const reactionCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     stateRef.current = state;
   }, [state]);
 
+  useEffect(() => {
+    turnIdRef.current = turnId ?? null;
+  }, [turnId]);
+
+  function audit(
+    event: string,
+    extra: Record<string, unknown> = {},
+    level: "log" | "warn" | "error" = "log",
+  ) {
+    console[level](`[REACTION_AUDIT] ${event}`, {
+      turn_id: reactionRef.current?.turnId ?? turnIdRef.current ?? null,
+      ...extra,
+    });
+  }
+
   // ---- crossfade primitive: play `clip`, fade it in, pause the previous ----
-  function playClip(clip: string) {
+  function activateClipLayer(clip: string) {
     // Make the incoming layer compositable before fading it in. Outgoing layers
     // stay visible until their opacity transition finishes, then are removed
     // from Chromium's compositor with visibility:hidden.
@@ -84,16 +117,6 @@ export default function BluyeAvatar({
       next.add(clip);
       return next;
     });
-    const v = refs.current[clip];
-    if (v) {
-      try {
-        if (!LOOPING.has(clip)) v.currentTime = 0;
-        const p = v.play();
-        if (p && typeof p.catch === "function") p.catch(() => {});
-      } catch {
-        /* noop */
-      }
-    }
     const prev = activeRef.current;
     activeRef.current = clip;
     setActive(clip);
@@ -115,6 +138,21 @@ export default function BluyeAvatar({
           });
         }
       }, 420); // after the crossfade
+    }
+  }
+
+  function playClip(clip: string): Promise<void> | undefined {
+    activateClipLayer(clip);
+    const v = refs.current[clip];
+    if (v) {
+      try {
+        if (!LOOPING.has(clip)) v.currentTime = 0;
+        const p = v.play();
+        if (p && typeof p.catch === "function") p.catch(() => {});
+        return p;
+      } catch {
+        /* noop */
+      }
     }
   }
 
@@ -192,7 +230,9 @@ export default function BluyeAvatar({
 
   // ---- talking pool: rotate Talking/2/3 every 2.5–4s, never repeat ----
   function startTalking() {
+    if (reactionRef.current) return;
     if (talkTimer.current) return; // already rotating
+    console.log("[AVATAR] talking_start");
     const pick = () => {
       let c = lastTalk.current;
       while (c === lastTalk.current) c = TALKING[Math.floor(Math.random() * TALKING.length)];
@@ -215,12 +255,397 @@ export default function BluyeAvatar({
     }
   }
 
+  function cancelReaction(reason: string) {
+    const reaction = reactionRef.current;
+    if (!reaction) return;
+    pendingGatedPlay.current = null;
+    try {
+      reactionCleanupRef.current?.();
+    } catch {
+      /* noop */
+    }
+    reactionCleanupRef.current = null;
+    reactionRef.current = null;
+    reactionToken.current += 1;
+    reactionProgress.current = null;
+    oneShotEnd.current = null;
+    stopTalking();
+    const video = refs.current[reaction.clip];
+    try {
+      video?.pause();
+      if (video) video.currentTime = 0;
+      reactionAudioRef.current?.pause();
+      if (reactionAudioRef.current) reactionAudioRef.current.currentTime = 0;
+    } catch {
+      /* noop */
+    }
+    coolTalking();
+    console.log("[AVATAR] reaction_cancel", reaction.clip, reason);
+    console.log("[REACTION_AUDIT] reaction_cancelled", {
+      turn_id: reaction.turnId ?? turnIdRef.current ?? null,
+      clip: reaction.clip,
+      token: reaction.token,
+      reason,
+    });
+    window.dispatchEvent(new CustomEvent("bluye-reaction-complete", {
+      detail: { clip: reaction.clip, completed: false, reason, turnId: reaction.turnId },
+    }));
+  }
+
+  function attachFirstFrameLogger(v: HTMLVideoElement, clip: string, token: number) {
+    let firstFrameLogged = false;
+    const logFirstFrame = () => {
+      if (firstFrameLogged) return;
+      if (reactionRef.current?.token !== token) return;
+      firstFrameLogged = true;
+      audit("video_first_frame", {
+        clip,
+        token,
+        currentTime: v.currentTime,
+        readyState: v.readyState,
+        videoWidth: v.videoWidth,
+        videoHeight: v.videoHeight,
+      });
+    };
+    const vAny = v as HTMLVideoElement & {
+      requestVideoFrameCallback?: (cb: () => void) => number;
+    };
+    if (typeof vAny.requestVideoFrameCallback === "function") {
+      vAny.requestVideoFrameCallback(() => logFirstFrame());
+    } else {
+      const onTimeUpdate = () => {
+        if (v.currentTime > 0 && v.readyState >= 2) {
+          v.removeEventListener("timeupdate", onTimeUpdate);
+          logFirstFrame();
+        }
+      };
+      v.addEventListener("timeupdate", onTimeUpdate);
+    }
+  }
+
+  function startReactionAudio(clip: string, token: number) {
+    const audioSrc = REACTION_AUDIO[clip];
+    if (!audioSrc) return;
+    const audio = new Audio(audioSrc);
+    audio.volume = 1;
+    reactionAudioRef.current = audio;
+    const audioFinished = (kind: "ended" | "error") => {
+      if (reactionRef.current?.token !== token) return;
+      if (kind === "ended") {
+        audit("reaction_audio_ended", { clip, token, src: audioSrc });
+      } else {
+        audit("audio_error", {
+          clip,
+          token,
+          source: "reaction_audio",
+          src: audioSrc,
+          code: audio.error?.code ?? null,
+          message: audio.error?.message ?? null,
+        }, "error");
+      }
+      if (reactionProgress.current) reactionProgress.current.audio = true;
+      finishReactionIfReady(clip, token);
+    };
+    audio.onplay = () => {
+      if (reactionRef.current?.token !== token) return;
+      audit("reaction_audio_started", { clip, token, src: audioSrc });
+    };
+    audio.onended = () => audioFinished("ended");
+    audio.onerror = () => audioFinished("error");
+    audit("reaction_audio_play_called", { clip, token, src: audioSrc });
+    audio.play().catch((err: unknown) => {
+      const e = err as { name?: string; message?: string } | undefined;
+      audit("audio_error", {
+        clip,
+        token,
+        source: "reaction_audio_play_rejected",
+        src: audioSrc,
+        name: e?.name ?? "UnknownError",
+        message: e?.message ?? String(err),
+      }, "error");
+      // Audio failure is non-fatal, but must release the shared barrier.
+      audioFinished("error");
+    });
+  }
+
+  function startReaction(clip: string) {
+    const lockedTurnId = turnIdRef.current ?? null;
+    if (reactionRef.current?.clip === clip) {
+      const sameTurn =
+        lockedTurnId === null ||
+        reactionRef.current.turnId === null ||
+        reactionRef.current.turnId === lockedTurnId;
+      if (sameTurn) {
+        audit("stale_event_ignored", { reason: "reaction_already_active", clip });
+        return;
+      }
+    }
+    if (reactionRef.current) cancelReaction("replaced");
+    stopTalking();
+    coolTalking();
+    const token = ++reactionToken.current;
+    reactionRef.current = { clip, token, turnId: lockedTurnId };
+    reactionProgress.current = { video: false, audio: !REACTION_AUDIO[clip] };
+    oneShotEnd.current = null;
+    console.log("[AVATAR] reaction_start", clip);
+    audit("reaction_requested", { clip, token });
+
+    // For LAUGH and HUNGRY: commit visible layer first, then wait until the
+    // element is visible in DOM (not visibility:hidden / opacity:0) and media
+    // is ready before calling play(). ANGER keeps its exact existing path below.
+    if (GATED_REACTIONS.has(clip)) {
+      pendingGatedPlay.current = { clip, token };
+      activateClipLayer(clip);
+      return;
+    }
+
+    const v = refs.current[clip];
+    audit("video_element_ready", {
+      clip,
+      token,
+      exists: !!v,
+      src: v?.currentSrc || v?.getAttribute("src") || null,
+      readyState: v?.readyState ?? null,
+      networkState: v?.networkState ?? null,
+      paused: v?.paused ?? null,
+      ended: v?.ended ?? null,
+      visibilityBefore: v?.style.visibility ?? null,
+      opacityBefore: v?.style.opacity ?? null,
+    });
+    if (v) attachFirstFrameLogger(v, clip, token);
+    audit("video_play_called", { clip, token });
+    const playPromise = playClip(clip);
+    playPromise?.then(
+      () => {
+        if (reactionRef.current?.token !== token) return;
+        audit("video_play_resolved", {
+          clip,
+          token,
+          paused: refs.current[clip]?.paused ?? null,
+          readyState: refs.current[clip]?.readyState ?? null,
+        });
+      },
+      (err: unknown) => {
+        const e = err as { name?: string; message?: string } | undefined;
+        audit("video_play_rejected", {
+          clip,
+          token,
+          name: e?.name ?? "UnknownError",
+          message: e?.message ?? String(err),
+        }, "error");
+        if (reactionRef.current?.token !== token) return;
+        cancelReaction("playback_error");
+        afterExpression();
+      },
+    );
+    startReactionAudio(clip, token);
+  }
+
+  // Wait for React commit + visible paint + media readiness before calling
+  // video.play() on LAUGH and HUNGRY reactions.
+  useEffect(() => {
+    const pending = pendingGatedPlay.current;
+    if (!pending) return;
+    const { clip, token } = pending;
+    if (reactionRef.current?.token !== token) {
+      pendingGatedPlay.current = null;
+      return;
+    }
+    if (active !== clip || !composited.has(clip)) return;
+    const v = refs.current[clip];
+    if (!v) return;
+
+    pendingGatedPlay.current = null;
+    let cancelled = false;
+    let rafId = 0;
+    let waitTimer: ReturnType<typeof setTimeout> | null = null;
+    let readyListener: (() => void) | null = null;
+
+    const cleanup = () => {
+      cancelled = true;
+      if (rafId) cancelAnimationFrame(rafId);
+      if (waitTimer) clearTimeout(waitTimer);
+      if (readyListener) {
+        v.removeEventListener("canplay", readyListener);
+        v.removeEventListener("loadeddata", readyListener);
+      }
+    };
+    reactionCleanupRef.current = cleanup;
+
+    const startNow = () => {
+      if (cancelled || reactionRef.current?.token !== token) return;
+      if (reactionCleanupRef.current === cleanup) reactionCleanupRef.current = null;
+      const computed = window.getComputedStyle(v);
+      audit("video_element_ready", {
+        clip,
+        token,
+        exists: true,
+        src: v.currentSrc || v.getAttribute("src") || null,
+        readyState: v.readyState,
+        networkState: v.networkState,
+        paused: v.paused,
+        ended: v.ended,
+        visibility: computed.visibility,
+        opacity: computed.opacity,
+      });
+      try {
+        if (v.currentTime !== 0) v.currentTime = 0;
+      } catch {
+        /* noop */
+      }
+      attachFirstFrameLogger(v, clip, token);
+      audit("video_play_called", { clip, token });
+      let playPromise: Promise<void> | undefined;
+      try {
+        playPromise = v.play();
+      } catch (err) {
+        const e = err as { name?: string; message?: string } | undefined;
+        audit("video_play_rejected", {
+          clip,
+          token,
+          name: e?.name ?? "PlayThrow",
+          message: e?.message ?? String(err),
+        }, "error");
+        cancelReaction("playback_error");
+        afterExpression();
+        return;
+      }
+      playPromise?.then(
+        () => {
+          if (reactionRef.current?.token !== token) return;
+          audit("video_play_resolved", {
+            clip,
+            token,
+            paused: v.paused,
+            readyState: v.readyState,
+          });
+        },
+        (err: unknown) => {
+          const e = err as { name?: string; message?: string } | undefined;
+          audit("video_play_rejected", {
+            clip,
+            token,
+            name: e?.name ?? "UnknownError",
+            message: e?.message ?? String(err),
+          }, "error");
+          if (reactionRef.current?.token !== token) return;
+          cancelReaction("playback_error");
+          afterExpression();
+        },
+      );
+      startReactionAudio(clip, token);
+    };
+
+    const waitUntilVisibleAndReady = (framesLeft: number) => {
+      if (cancelled || reactionRef.current?.token !== token) return;
+      const computed = window.getComputedStyle(v);
+      const isVisible = computed.visibility !== "hidden" && parseFloat(computed.opacity || "0") > 0;
+      if (!isVisible && framesLeft > 0) {
+        rafId = requestAnimationFrame(() => waitUntilVisibleAndReady(framesLeft - 1));
+        return;
+      }
+      if (v.readyState >= 2) {
+        startNow();
+        return;
+      }
+      if (v.networkState === HTMLMediaElement.NETWORK_EMPTY) {
+        try {
+          v.load();
+        } catch {
+          /* noop */
+        }
+      }
+      readyListener = () => {
+        if (readyListener) {
+          v.removeEventListener("canplay", readyListener);
+          v.removeEventListener("loadeddata", readyListener);
+          readyListener = null;
+        }
+        if (waitTimer) {
+          clearTimeout(waitTimer);
+          waitTimer = null;
+        }
+        startNow();
+      };
+      v.addEventListener("canplay", readyListener);
+      v.addEventListener("loadeddata", readyListener);
+      waitTimer = setTimeout(() => {
+        if (readyListener) {
+          v.removeEventListener("canplay", readyListener);
+          v.removeEventListener("loadeddata", readyListener);
+          readyListener = null;
+        }
+        startNow();
+      }, 2500);
+    };
+
+    rafId = requestAnimationFrame(() => waitUntilVisibleAndReady(20));
+    return cleanup;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, composited]);
+
+  function finishReactionIfReady(clip: string, token: number) {
+    const progress = reactionProgress.current;
+    if (progress?.video && progress.audio) finishReaction(clip, token);
+  }
+
+  function playReactionAudio(clip: string) {
+    const audioSrc = REACTION_AUDIO[clip];
+    if (!audioSrc) return;
+    try {
+      reactionAudioRef.current?.pause();
+      const audio = new Audio(audioSrc);
+      reactionAudioRef.current = audio;
+      audio.volume = 1;
+      audio.onended = () => {
+        if (reactionAudioRef.current === audio) reactionAudioRef.current = null;
+      };
+      audio.onerror = () => {
+        console.error("[REACTION_DIAG] reaction_audio_error", clip, audioSrc);
+        if (reactionAudioRef.current === audio) reactionAudioRef.current = null;
+      };
+      audio.play().catch(() => {
+        if (reactionAudioRef.current === audio) reactionAudioRef.current = null;
+      });
+    } catch {
+      /* noop */
+    }
+  }
+
+  function finishReaction(clip: string, token = reactionToken.current) {
+    const reaction = reactionRef.current;
+    if (!reaction || reaction.clip !== clip || reaction.token !== token) return;
+    reactionRef.current = null;
+    oneShotEnd.current = null;
+    try {
+      reactionAudioRef.current?.pause();
+      if (reactionAudioRef.current) reactionAudioRef.current.currentTime = 0;
+    } catch {
+      /* noop */
+    }
+    reactionAudioRef.current = null;
+    reactionProgress.current = null;
+    console.log("[AVATAR] reaction_ended", clip);
+    console.log("[REACTION_AUDIT] reaction_finished", {
+      turn_id: reaction.turnId ?? turnIdRef.current ?? null,
+      clip,
+      token,
+    });
+    window.dispatchEvent(new CustomEvent("bluye-reaction-complete", {
+      detail: { clip, completed: true, turnId: reaction.turnId },
+    }));
+    afterExpression();
+  }
+
   // ---- orchestrator ----
   useEffect(() => {
     // Always play the startup animation once when the dashboard first loads.
     // Backend state changes received during it are preserved and applied as
     // soon as the one-shot clip ends.
     if (!startupComplete) {
+      if (["laughing", "anger", "hungry"].includes((emotion || "").toLowerCase())) {
+        audit("stale_event_ignored", { reason: "startup_not_complete", state, emotion });
+      }
       if (!startupStarted.current) {
         startupStarted.current = true;
         clearTimers();
@@ -260,6 +685,35 @@ export default function BluyeAvatar({
     if (beastRef.current) return; // stay in beast loop
 
     const e = (emotion || "").toLowerCase();
+
+    // A reaction owns the avatar until its real video ended event. Backend
+    // speaking updates are expected during TTS and must not restart talking.
+    if (reactionRef.current) {
+      if (state === "speaking" && e === reactionRef.current.clip) {
+        const sameTurn =
+          turnIdRef.current === null ||
+          reactionRef.current.turnId === null ||
+          reactionRef.current.turnId === turnIdRef.current;
+        if (sameTurn) return;
+      }
+      if (state === "speaking" && e !== reactionRef.current.clip
+          && !["laughing", "anger", "hungry", "comming close happily", "greeting"].includes(e)) {
+        audit("stale_event_ignored", {
+          reason: "reaction_owns_avatar_during_speaking",
+          active_clip: reactionRef.current.clip,
+          incoming_state: state,
+          incoming_emotion: e,
+        });
+        return;
+      }
+      audit("reaction_overwritten", {
+        active_clip: reactionRef.current.clip,
+        new_state: state,
+        new_emotion: e,
+      }, "warn");
+      cancelReaction("interrupted");
+    }
+
     if (e === "startup") {
       clearTimers();
       playClip("startup");
@@ -272,15 +726,14 @@ export default function BluyeAvatar({
       warmTalking(); // pre-decode talking clips so speaking shows instantly (no idle flash)
     } else if (state === "speaking") {
       if (e === "laughing") {
-        stopTalking();
-        oneShotEnd.current = afterExpression; // laugh once → back to talking
-        playClip("laughing");
+        startReaction("laughing");
       } else if (e === "sad") {
         clearTimers();
         playClip("sad"); // hold sad through the spoken response
       } else if (e === "anger") {
-        clearTimers();
-        playClip("anger");
+        startReaction("anger");
+      } else if (e === "hungry") {
+        startReaction("hungry");
       } else if (e === "comming close happily" || e === "greeting") {
         stopTalking();
         oneShotEnd.current = afterExpression;
@@ -339,9 +792,48 @@ export default function BluyeAvatar({
               LOOPING.has(clip)
                 ? undefined
                 : () => {
-                    if (activeRef.current === clip) oneShotEnd.current?.();
+                    if (activeRef.current !== clip) {
+                      if (reactionRef.current?.clip === clip) {
+                        audit("stale_event_ignored", { event: "onEnded", reason: "active_mismatch", clip, active: activeRef.current });
+                      }
+                      return;
+                    }
+                    // Ignore a late ended event from a playback that was
+                    // cancelled/restarted on the same element.
+                    if (!refs.current[clip]?.ended) {
+                      if (reactionRef.current?.clip === clip) {
+                        audit("stale_event_ignored", { event: "onEnded", reason: "element_not_ended", clip });
+                      }
+                      return;
+                    }
+                    if (reactionRef.current?.clip === clip) {
+                      const v = refs.current[clip];
+                      audit("reaction_video_ended", {
+                        clip,
+                        token: reactionRef.current.token,
+                        currentTime: v?.currentTime ?? null,
+                        duration: v?.duration ?? null,
+                      });
+                      if (reactionProgress.current) reactionProgress.current.video = true;
+                      finishReactionIfReady(clip, reactionRef.current.token);
+                    }
+                    else oneShotEnd.current?.();
                   }
             }
+            onError={() => {
+              const v = refs.current[clip];
+              console.error("[REACTION_DIAG] reaction_video_error", clip, CLIP_FILE[clip]);
+              audit("video_error", {
+                clip,
+                file: CLIP_FILE[clip],
+                code: v?.error?.code ?? null,
+                message: v?.error?.message ?? null,
+              }, "error");
+              if (reactionRef.current?.clip === clip) {
+                cancelReaction("video_error");
+                afterExpression();
+              }
+            }}
             className="absolute inset-0 h-full w-full object-cover"
             style={{
               opacity: visible ? 1 : 0,

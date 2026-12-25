@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from collections import deque
 from difflib import SequenceMatcher
 import re
 import time
@@ -34,12 +35,15 @@ import time
 from fastapi import WebSocket, WebSocketDisconnect
 
 from api import bridge, runtime, trace
-from api.dashboard import dashboard, speaking_emotion
+from api.dashboard import dashboard, reaction_avatar_emotion
 from api.mobile_gps import mobile_gps
 from assistant.stt.recognizer import _has_real_speech
 from navigation.route_manager import route_manager
 from api.speech_bridge import speech_bridge
+from api.phone_bridge import phone_bridge
 from assistant.events import publish_conversation_finished
+from assistant.understanding.engine import ConversationTurn, InputUnderstandingEngine
+from assistant.emotion.controller import EmotionalController
 
 
 async def _supervised_route_start(destination: str, turn: str | None) -> None:
@@ -87,6 +91,7 @@ _LLM_MODEL = _cfg.GEMINI_MODEL
 
 # Always-on voice/navigation diagnostics (independent of the BLUYE_TRACE gate).
 _nav_log = _get_log("navigation.voice")
+_audit_log = _get_log("reaction_audit")
 
 
 def _is_noise_transcript(text: str) -> bool:
@@ -149,6 +154,54 @@ def _beast_line(user_text: str, activating: bool) -> str:
     return _BEAST_LINES["activate" if activating else "deactivate"].get(lang, _BEAST_LINES["activate" if activating else "deactivate"]["en"])
 
 
+_PHONE_ACKS = {
+    "music.play": "Playing.",
+    "music.pause": "Paused.",
+    "music.resume": "Resuming.",
+    "music.stop": "Stopped the music.",
+    "music.next": "Skipping ahead.",
+    "music.previous": "Going back a track.",
+    "music.volume_up": "Turned it up.",
+    "music.volume_down": "Turned it down.",
+    "call.answer": "Answered.",
+    "call.reject": "Rejected.",
+    "call.end": "Call ended.",
+}
+
+
+def _phone_command_reply(action: str, params: dict, result: dict) -> str:
+    """Build the spoken line for a phone command from its structured result."""
+    status = (result or {}).get("status")
+    if status == "not_connected":
+        return "Your phone isn't connected right now."
+    if status == "timeout":
+        return "Your phone didn't respond in time."
+    if status == "permission_denied":
+        return "I don't have permission for that on your phone yet."
+    if status == "not_available":
+        return "That isn't available on your phone right now."
+    if status != "success":
+        return "I couldn't do that on your phone."
+    # success — action-specific phrasing
+    if action == "battery.status":
+        pct = result.get("battery")
+        charging = " and it's charging" if result.get("charging") else ""
+        saver = " Power saver is on." if result.get("power_save") else ""
+        return f"Your phone battery is {pct} percent{charging}.{saver}".strip()
+    if action == "call.dial":
+        who = result.get("name") or params.get("target") or "them"
+        if result.get("matched") is False:
+            return f"I couldn't find {params.get('target', 'that name')} in your contacts."
+        return f"Calling {who}."
+    if action == "contacts.search":
+        if result.get("matched") is False:
+            return f"I couldn't find {params.get('query', 'that name')} in your contacts."
+        name = result.get("name") or params.get("query")
+        number = result.get("number")
+        return f"{name}'s number is {number}." if number else f"I found {name}."
+    return _PHONE_ACKS.get(action, "Done.")
+
+
 def _decode_pcm(data_b64: str, sample_rate: int):
     """base64 float32 mono PCM -> float32 ndarray at 16 kHz (resampled if needed)."""
     import numpy as np
@@ -175,6 +228,11 @@ async def ws_chat(websocket: WebSocket) -> None:
     last_spoken_at = 0.0
     owner_id = f"ws-{id(websocket)}"
     send_lock = asyncio.Lock()
+    # Per-connection, bounded context for Stage 1 understanding only.  This is
+    # intentionally not persistent memory and is never sent to the client.
+    understanding = InputUnderstandingEngine()
+    emotional_controller = EmotionalController()
+    recent_context: deque[ConversationTurn] = deque(maxlen=6)
 
     async def send_json(payload: dict) -> None:
         # Simulator guidance and client pings can land on the same clock tick.
@@ -437,6 +495,23 @@ async def ws_chat(websocket: WebSocket) -> None:
                                            "turn_id": turn})
                 continue
 
+            # Stage 1: cheap local interpretation before command routing/Gemini.
+            # It is observational in this stage: existing command and response
+            # behaviour remains unchanged until the later controller integration.
+            interpretation = understanding.interpret(user_text, tuple(recent_context))
+            trace.log("INPUT UNDERSTANDING", turn,
+                      intent=interpretation.intent,
+                      affect=interpretation.user_affect.primary,
+                      confidence=f"{interpretation.confidence:.2f}",
+                      context=interpretation.context_used)
+            trace.log("REACTION DIAG LOCAL", turn, input=repr(user_text),
+                      language=interpretation.language, intent=interpretation.intent,
+                      affect=interpretation.user_affect.primary,
+                      humour=interpretation.signals.humour,
+                      playful=interpretation.signals.playful_teasing,
+                      confidence=f"{interpretation.confidence:.2f}")
+            recent_context.append(ConversationTurn("user", user_text))
+
             # ---- voice-navigation trace (Steps 1-4, 7) -----------------------
             _nav_log.info("VOICE_TEXT=%s", user_text)
 
@@ -502,6 +577,35 @@ async def ws_chat(websocket: WebSocket) -> None:
                 dashboard.set(mode="normal")
                 continue
 
+            # ---- Android companion command (music/call/battery/contacts) ------
+            # Deterministic, like beast: send the command to the phone, speak the
+            # structured result, and skip Gemini entirely (no LLM, no memory write).
+            phone_cmd = bridge.detect_phone_command(user_text)
+            if phone_cmd:
+                trace.log("PHONE_COMMAND_DETECTED", turn, action=phone_cmd["action"])
+                if phone_cmd["action"] == "call.dial":
+                    trace.log("CALL_DIAL_SENT", turn)
+                result = await phone_bridge.send_command(
+                    phone_cmd["action"], phone_cmd.get("params"))
+                line = _phone_command_reply(
+                    phone_cmd["action"], phone_cmd.get("params", {}), result)
+                dashboard.transition(turn, "thinking", "thinking",
+                                     reply=line, assistant_text=line)
+                last_spoken_text = line
+                last_spoken_at = time.monotonic()
+                await send_json({"type": "sentence", "index": 0, "text": line,
+                                           "turn_id": turn})
+                await send_json({
+                    "type": "done", "turn_id": turn, "reply": line,
+                    "emotion": "playful", "avatar_emotion": "Talking",
+                    "language": bridge.detect_language(line),
+                    "mode": runtime.beast.mode,
+                })
+                trace.log("PHONE COMMAND", turn, action=phone_cmd["action"],
+                          status=result.get("status"))
+                trace.mark_turn(True)
+                continue
+
             # ---- music / maps: show those panels ONLY when asked in voice -----
             ui = {} if nav_intent else bridge.detect_ui_intent(user_text)
             if ui:
@@ -515,22 +619,59 @@ async def ws_chat(websocket: WebSocket) -> None:
             client = runtime.get_gemini_client()
             trace.log("LLM START", turn, model=_LLM_MODEL, endpoint="streamGenerateContent")  # READ-ONLY
             _t = time.perf_counter()
+            generation = None
             try:
                 # Bound the generation so a stalled/rate-limited Gemini call can
                 # NEVER hang the socket forever (the cause of "Bluye suddenly
                 # stopped speaking"). The loop always recovers to a spoken reply.
-                parts: list[str] = await asyncio.wait_for(
-                    asyncio.to_thread(lambda: list(client.stream(user_text))),
+                generation = await asyncio.wait_for(
+                    asyncio.to_thread(client.stream_with_interpretation, user_text, interpretation),
                     timeout=30,
                 )
+                parts: list[str] = [generation.reply]
+                stage2_interpretation = generation.interpretation.to_dict()
             except (asyncio.TimeoutError, Exception) as e:
                 trace.failure("GEMINI", e, turn)  # READ-ONLY
                 parts = []
+                stage2_interpretation = None
+            emotional_decision = emotional_controller.decide(
+                generation.interpretation if generation is not None else None,
+                interpretation,
+                user_text,
+            )
+            trace.log("REACTION DIAG STAGE3", turn,
+                      reaction=emotional_decision.reaction,
+                      reason=emotional_decision.reaction_reason,
+                      confidence=f"{emotional_decision.confidence:.2f}",
+                      previous_reaction=getattr(emotional_controller, "_last_reaction", "UNKNOWN"))
+            _audit_log.info(
+                "[REACTION_AUDIT] decision_created turn_id=%s stage1_affect=%s stage1_intent=%s stage2_reaction=%s final_reaction=%s confidence=%.2f avatar_emotion=%s",
+                turn,
+                interpretation.user_affect.primary,
+                interpretation.intent,
+                generation.interpretation.reaction_candidate if generation is not None else "NONE",
+                emotional_decision.reaction,
+                emotional_decision.confidence,
+                reaction_avatar_emotion(emotional_decision.reaction),
+            )
+            trace.log("REACTION_AUDIT decision_created", turn,
+                      stage1_affect=interpretation.user_affect,
+                      stage1_intent=interpretation.intent,
+                      stage2_reaction=(generation.interpretation.reaction_candidate if generation is not None else "NONE"),
+                      final_reaction=emotional_decision.reaction,
+                      confidence=f"{emotional_decision.confidence:.2f}",
+                      avatar_emotion=reaction_avatar_emotion(emotional_decision.reaction))
             for idx, sentence in enumerate(parts):
                 await send_json({"type": "sentence", "index": idx, "text": sentence,
                                            "turn_id": turn})
 
             reply = " ".join(parts).strip()
+            # Boundary guard: never speak/display Gemini's structured protocol
+            # even if an upstream parser received a malformed delimiter.
+            # Accept both protocol spellings. Older Gemini responses sometimes
+            # emit single brackets, which otherwise leak into the UI/TTS.
+            reply = re.sub(r"\[{1,2}/?BLUYE_REPLY\]{1,2}", "", reply, flags=re.I)
+            reply = re.sub(r"\[\[BLUYE_META\]\].*?(?:\[\[/BLUYE_META\]\]|$)", "", reply, flags=re.I | re.S).strip()
             _dt = time.perf_counter() - _t
             trace.record_latency("llm", _dt)
             trace.gemini("LLM", _LLM_MODEL, "streamGenerateContent",  # READ-ONLY
@@ -553,15 +694,36 @@ async def ws_chat(websocket: WebSocket) -> None:
             last_spoken_text = reply
             last_spoken_at = time.monotonic()
             trace.log("REPLY READY", turn)
+            final_avatar_emotion = reaction_avatar_emotion(emotional_decision.reaction)
+            trace.log("REACTION DIAG WS", turn,
+                      avatar_emotion=final_avatar_emotion,
+                      reaction=emotional_decision.reaction)
             await send_json({
                 "type": "done",
                 "turn_id": turn,
                 "reply": reply,
                 "emotion": bridge.derive_emotion(user_text, reply),
-                "avatar_emotion": speaking_emotion(user_text, reply),
+                "avatar_emotion": final_avatar_emotion,
+                "interpretation": stage2_interpretation,
+                "response_guard": {
+                    "original_reply": getattr(generation, "original_reply", "") if generation is not None else "",
+                    "intervened": bool(getattr(generation, "guard_intervened", False)) if generation is not None else False,
+                    "reasons": list(getattr(generation, "guard_reasons", ())) if generation is not None else [],
+                },
+                "emotional_decision": emotional_decision.to_dict(),
                 "language": bridge.detect_language(reply),
                 "mode": runtime.beast.mode,
             })
+            _audit_log.info(
+                "[REACTION_AUDIT] websocket_payload_sent turn_id=%s type=done reaction=%s avatar_emotion=%s",
+                turn,
+                emotional_decision.reaction,
+                final_avatar_emotion,
+            )
+            trace.log("REACTION_AUDIT websocket_payload_sent", turn,
+                      type="done",
+                      reaction=emotional_decision.reaction,
+                      avatar_emotion=final_avatar_emotion)
             trace.log("FRONTEND SENT REPLY", turn)  # READ-ONLY
             # ---- background intelligence (Bluye V2) --------------------------
             # The reply is already flushed to the frontend above. This is a
@@ -576,6 +738,7 @@ async def ws_chat(websocket: WebSocket) -> None:
                 gps=mobile_gps.snapshot(),
                 language=bridge.detect_language(reply),
             )
+            recent_context.append(ConversationTurn("assistant", reply))
             trace.mark_turn(True)                   # READ-ONLY: turn completed
     except WebSocketDisconnect:
         return

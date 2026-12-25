@@ -214,14 +214,9 @@ class DashboardState:
 dashboard = DashboardState()
 
 
-# ---- emotion mapping (reply → dashboard video emotion while SPEAKING) --------
-# The conversation brain's emotion (bridge.derive_emotion, 8-value set) is mapped
-# to the dashboard's avatar video vocabulary. Generic talking → "Talking" (the
-# frontend rotates Talking/Talking2/Talking3 so it never freezes on one clip).
-#   playful (joke/tease/funny) → laughing.mp4   (LAUGH)
-#   thinking (question/wonder)  → curious.mp4    (CURIOUS)
-#   angry → anger, sad → sad, goodbye → goodbye
-#   happy/neutral/listening     → Talking pool   (rotates Talking/2/3)
+# ---- avatar reaction mapping -------------------------------------------------
+# Reaction selection belongs to Stage 3. This module only maps an approved
+# reaction label to the existing frontend vocabulary.
 _SPEAK_MAP = {
     "playful": "laughing",
     "thinking": "curious",
@@ -235,12 +230,14 @@ _SPEAK_MAP = {
 
 
 def speaking_emotion(user_text: str, reply: str) -> str:
-    blob = f"{user_text} {reply}".lower()
-    if any(w in blob for w in ("haha", "hehe", "lol", "lmao", "😂", "🤣", "funny", "laugh")):
-        return "laughing"
-    # A short greeting / positive-acknowledgement reply ("Hey…", "Welcome back…",
-    # "There you are") → the warm approach clip (comming close happily), once.
-    if _GREETING_RE.search(reply or "") and len(reply.split()) <= 14:
-        return "comming close happily"
-    base = bridge.derive_emotion(user_text, reply)
-    return _SPEAK_MAP.get(base, "Talking")
+    """Compatibility shim: ordinary speech has no independent reaction rule."""
+    return "Talking"
+
+
+def reaction_avatar_emotion(reaction: str) -> str:
+    """Map the single approved Stage 3 reaction to existing avatar assets."""
+    return {
+        "LAUGH": "laughing",
+        "MOCK_ANNOYED": "anger",
+        "HUNGRY": "hungry",
+    }.get((reaction or "NONE").upper(), "Talking")

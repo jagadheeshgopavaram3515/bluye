@@ -12,6 +12,7 @@
 // until explicitly turned on.
 
 import { getBackendUrl } from './api';
+import { diagnosticLog, setWebSocketDiagnosticState } from './diagnostics';
 
 // Topics carried over the socket. The GPS bridge (Phase 3) streams on
 // GPS_UPDATE; the Pi dashboard subscribes to it.
@@ -80,6 +81,10 @@ export class RealtimeClient {
     this.reconnectTimer = null;
     this.stateListeners = new Set();
     this.topicListeners = new Map(); // topic -> Set<listener>
+    // Bluye V2: async (frame) => resultObj. Handles Pi->phone commands
+    // ({type:'command', cmd_id, action, ...}) and the client replies with a
+    // {type:'command_result', cmd_id, ...result} frame on the same socket.
+    this.commandHandler = options.commandHandler || null;
   }
 
   onStateChange(listener) {
@@ -118,9 +123,11 @@ export class RealtimeClient {
     try {
       const socket = new WebSocket(getRealtimeUrl(this.settings));
       this.socket = socket;
+      setWebSocketDiagnosticState({ connected: false, readyState: socket.readyState });
 
       socket.onopen = () => {
         this.reconnectDelay = this.options.reconnectDelayMs;
+        setWebSocketDiagnosticState({ connected: true, readyState: socket.readyState });
         this.setState(CONNECTION_STATE.OPEN);
       };
 
@@ -128,16 +135,25 @@ export class RealtimeClient {
         this.dispatch(event.data);
       };
 
-      socket.onerror = () => {
+      socket.onerror = (event) => {
+        setWebSocketDiagnosticState({ connected: false, readyState: socket.readyState });
+        diagnosticLog('WEBSOCKET_ERROR', { message: String(event?.message || 'socket error') });
         this.setState(CONNECTION_STATE.ERROR);
       };
 
-      socket.onclose = () => {
+      socket.onclose = (event) => {
+        setWebSocketDiagnosticState({ connected: false, readyState: socket.readyState });
+        diagnosticLog('PHONE_BRIDGE_DISCONNECTED', {
+          code: event?.code,
+          reason: event?.reason || '',
+          was_clean: event?.wasClean,
+        });
         this.socket = null;
         this.setState(CONNECTION_STATE.CLOSED);
         this.scheduleReconnect();
       };
     } catch (error) {
+      diagnosticLog('WEBSOCKET_ERROR', { message: String(error?.message || error) });
       this.setState(CONNECTION_STATE.ERROR);
       this.scheduleReconnect();
     }
@@ -150,10 +166,46 @@ export class RealtimeClient {
     } catch {
       return; // ignore malformed frames
     }
+    // Pi -> phone command frame (flat, not topic/payload). Execute it and reply.
+    if (message && message.type === 'command') {
+      this.handleCommand(message);
+      return;
+    }
     const listeners = this.topicListeners.get(message.topic);
     if (listeners) {
       listeners.forEach((listener) => listener(message.payload));
     }
+  }
+
+  // Run one Pi command via the injected handler and send its structured result
+  // back on the same socket. Never throws — a handler failure becomes an error
+  // result so the Companion App can never crash on a bad command.
+  handleCommand(frame) {
+    const cmdId = frame.cmd_id;
+    if (!this.commandHandler) {
+      this.sendRaw({ type: 'command_result', cmd_id: cmdId, status: 'not_available' });
+      return;
+    }
+    Promise.resolve()
+      .then(() => this.commandHandler(frame))
+      .then((result) =>
+        this.sendRaw({ type: 'command_result', cmd_id: cmdId, ...(result || { status: 'error' }) })
+      )
+      .catch((err) =>
+        this.sendRaw({
+          type: 'command_result', cmd_id: cmdId, status: 'error', message: String(err),
+        })
+      );
+  }
+
+  // Send a raw flat frame (used for command_result and phone_event). Returns
+  // true if written. Distinct from send(topic,payload) which wraps frames.
+  sendRaw(obj) {
+    if (this.socket && this.state === CONNECTION_STATE.OPEN) {
+      this.socket.send(JSON.stringify(obj));
+      return true;
+    }
+    return false;
   }
 
   send(topic, payload) {
@@ -188,6 +240,7 @@ export class RealtimeClient {
   scheduleReconnect() {
     if (!this.options.enabled || !this.options.reconnect) return;
     if (this.reconnectTimer) return;
+    diagnosticLog('WEBSOCKET_RECONNECT', { delay_ms: this.reconnectDelay });
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       this.reconnectDelay = Math.min(

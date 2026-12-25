@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, RefreshControl, StyleSheet, Text, View } from 'react-native';
 
 import { COLORS } from '../app/theme';
@@ -9,12 +9,32 @@ import ScreenContainer from '../components/ScreenContainer';
 import useLocationTracking from '../hooks/useLocationTracking';
 import useServiceControls from '../hooks/useServiceControls';
 import useSystemStats from '../hooks/useSystemStats';
+import { getPermissionStatus, requestContactPermission } from '../services/android/contacts';
+import { onDiagnosticEvents, summarizeDiagnosticEvents } from '../services/diagnostics';
 
 export default function SystemScreen({ settings }) {
   const [manualRefresh, setManualRefresh] = useState(false);
+  const [diagnostics, setDiagnostics] = useState([]);
   const { stats, error, refresh } = useSystemStats(settings, 5000);
   const controls = useServiceControls(settings);
   const gps = useLocationTracking(settings);
+
+  useEffect(() => onDiagnosticEvents(setDiagnostics), []);
+
+  async function allowContacts() {
+    try {
+      const before = await getPermissionStatus();
+      const granted = before === 'granted' || (await requestContactPermission());
+      Alert.alert(
+        granted ? 'Contacts allowed' : 'Contacts not allowed',
+        granted
+          ? 'Bluye can now look up contact names for call commands.'
+          : 'Allow Contacts in Android app settings to call by contact name.'
+      );
+    } catch {
+      Alert.alert('Contacts permission failed', 'Open Android app settings and allow Contacts for BluyeMobile.');
+    }
+  }
 
   async function toggleGps() {
     if (gps.isTracking) {
@@ -23,16 +43,19 @@ export default function SystemScreen({ settings }) {
     }
     const outcome = await gps.start();
     if (!outcome.ok) {
+      const backgroundDenied = outcome.status === 'background_denied';
       Alert.alert(
-        'Location permission required',
-        'Enable location access for Bluye in your phone settings to stream GPS to the Pi.'
+        backgroundDenied ? 'Background location required' : 'Location permission required',
+        backgroundDenied
+          ? 'Allow Bluye to access location all the time so GPS and phone commands keep working while the phone is locked.'
+          : 'Enable location access for Bluye in your phone settings to stream GPS to the Pi.'
       );
     }
   }
 
   async function refreshAll() {
     setManualRefresh(true);
-    await Promise.all([refresh(), controls.probe()]);
+    await Promise.all([refresh(), controls.probe(), gps.refreshStatus()]);
     setManualRefresh(false);
   }
 
@@ -60,6 +83,9 @@ export default function SystemScreen({ settings }) {
     );
   }
 
+  const recentDiagnostics = diagnostics.slice(-12).reverse();
+  const diagnosticSummary = summarizeDiagnosticEvents(diagnostics);
+
   return (
     <ScreenContainer
       refreshControl={
@@ -69,7 +95,7 @@ export default function SystemScreen({ settings }) {
       <View style={styles.headingRow}>
         <Text style={styles.heading}>System</Text>
         <Text style={[styles.connection, { color: error ? COLORS.offline : COLORS.online }]}>
-          {error ? '● Offline' : '● Live'}
+          {error ? 'Offline' : 'Live'}
         </Text>
       </View>
       <Text style={styles.subtitle}>Updates every 5 seconds</Text>
@@ -87,7 +113,7 @@ export default function SystemScreen({ settings }) {
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>GPS Bridge</Text>
         <Text style={styles.sectionNote}>
-          Streams phone GPS to the Raspberry Pi. This app does not display maps.
+          Native background location streams GPS to the Raspberry Pi while Bluye is backgrounded.
         </Text>
         <GpsCard
           status={gps.gpsStatus}
@@ -103,11 +129,33 @@ export default function SystemScreen({ settings }) {
       </View>
 
       <View style={styles.section}>
+        <Text style={styles.sectionTitle}>GPS Diagnostics</Text>
+        <Text style={styles.sectionNote}>Last saved events, newest first.</Text>
+        <View style={styles.logBox}>
+          {recentDiagnostics.length === 0 ? (
+            <Text style={styles.logLine}>No GPS diagnostics yet.</Text>
+          ) : recentDiagnostics.map((item, index) => (
+            <Text key={`${item.ts}-${index}`} style={styles.logLine}>
+              {formatEvent(item)}
+            </Text>
+          ))}
+        </View>
+      </View>
+
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Phone Permissions</Text>
+        <Text style={styles.sectionNote}>
+          Contact access is required only for calling saved names.
+        </Text>
+        <ControlButton label="Allow Contacts" onPress={allowContacts} />
+      </View>
+
+      <View style={styles.section}>
         <Text style={styles.sectionTitle}>Service Controls</Text>
         <Text style={styles.sectionNote}>
           {controls.available
             ? 'Backend control endpoints detected.'
-            : 'Disabled — backend control endpoints are not available yet.'}
+            : 'Disabled - backend control endpoints are not available yet.'}
         </Text>
         {controls.controls.map((control) => (
           <ControlButton
@@ -124,6 +172,14 @@ export default function SystemScreen({ settings }) {
   );
 }
 
+function formatEvent(item) {
+  if (!item) return 'none';
+  const time = item?.ts ? item.ts.slice(11, 19) : '--:--:--';
+  const state = item?.app_state || 'unknown';
+  const suffix = item?.reason || item?.phase || item?.state || '';
+  return `${time} ${item?.event || 'EVENT'} [${state}]${suffix ? ` - ${suffix}` : ''}`;
+}
+
 const styles = StyleSheet.create({
   headingRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   heading: { color: COLORS.text, fontSize: 24, fontWeight: '800' },
@@ -132,4 +188,6 @@ const styles = StyleSheet.create({
   section: { gap: 12, marginTop: 4 },
   sectionTitle: { color: COLORS.accent, fontSize: 17, fontWeight: '700' },
   sectionNote: { color: COLORS.muted, fontSize: 12 },
+  logBox: { backgroundColor: COLORS.card, borderColor: COLORS.border, borderWidth: 1, borderRadius: 8, padding: 10, gap: 6 },
+  logLine: { color: COLORS.text, fontSize: 11 },
 });

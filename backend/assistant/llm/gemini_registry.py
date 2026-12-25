@@ -70,8 +70,8 @@ def filter_candidate(model: Any) -> Optional[ModelCapability]:
     if any(kw in low for kw in excluded_keywords):
         return None
 
-    # Must belong to the Flash family for fast voice responses
-    is_flash = "flash" in low
+    # Must belong to the Flash or Hydrogen family for fast voice responses
+    is_flash = "flash" in low or "hydrogen" in low
     if not is_flash:
         return None
 
@@ -121,7 +121,9 @@ def score_model(cap: ModelCapability) -> float:
 
 
 def verify_model_capability(client: Any, model_id: str, timeout_s: float = 6.0) -> bool:
-    """Lightweight 1-token probe outside the voice hot path."""
+    """Verify metadata by default; generation probes require explicit opt-in."""
+    if not config.GEMINI_ENABLE_MODEL_PROBES:
+        return True
     try:
         # Bounded test generation
         resp = client.models.generate_content(

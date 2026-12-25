@@ -23,7 +23,8 @@ import re
 
 from assistant.core.log import get
 from assistant.events.dispatcher import Priority, get_dispatcher
-from assistant.events.events import ConversationFinishedEvent
+from assistant import config
+from assistant.events.events import ConversationFinishedEvent, MemoryUnderstoodEvent
 from navigation import personal_places
 
 log = get("events.place")
@@ -117,8 +118,39 @@ def handle(event: ConversationFinishedEvent) -> None:
              slot, record["latitude"], record["longitude"], (event.user_text or "")[:80])
 
 
+def handle_understood(event: MemoryUnderstoodEvent) -> None:
+    """Apply canonical personal-place objects from the understanding layer."""
+    for memory in event.memories:
+        if memory.type != "personal_place":
+            continue
+        if memory.confidence < config.MEMORY_PLACE_CONFIDENCE_THRESHOLD:
+            log.info("PLACE_WORKER ignored low-confidence memory id=%s confidence=%.2f",
+                     memory.id, memory.confidence)
+            continue
+        payload = memory.payload or {}
+        slot = payload.get("slot")
+        action = payload.get("action") or "set"
+        if not slot:
+            continue
+        if action in {"delete", "deactivate", "archive"}:
+            removed = personal_places.delete(slot)
+            log.info("PLACE_WORKER canonical delete slot=%s removed=%s", slot, removed)
+            continue
+
+        gps = event.conversation.gps or {}
+        lat, lon = gps.get("latitude"), gps.get("longitude")
+        if not gps.get("connected") or lat is None or lon is None:
+            log.info("PLACE_WORKER canonical set slot=%s SKIPPED - no GPS fix", slot)
+            continue
+        record = personal_places.set_place(
+            slot, _pretty(slot), float(lat), float(lon),
+            source=f"canonical:{memory.language or 'unknown'}")
+        log.info("PLACE_WORKER canonical set slot=%s -> (%.6f, %.6f)",
+                 slot, record["latitude"], record["longitude"])
+
+
 def register(dispatcher=None) -> None:
     """Subscribe the Place Worker to conversation-finished events."""
     (dispatcher or get_dispatcher()).subscribe(
-        ConversationFinishedEvent, handle,
+        MemoryUnderstoodEvent, handle_understood,
         priority=Priority.MEDIUM, name="place_worker")

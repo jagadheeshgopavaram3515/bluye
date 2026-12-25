@@ -15,11 +15,12 @@ another worker, or the assistant.
 from __future__ import annotations
 
 from assistant.events.dispatcher import EventDispatcher, Priority, get_dispatcher
-from assistant.events.events import ConversationFinishedEvent
+from assistant.events.events import ConversationFinishedEvent, MemoryUnderstoodEvent
 from assistant.events.bootstrap import start_background_intelligence
 
 __all__ = [
     "ConversationFinishedEvent",
+    "MemoryUnderstoodEvent",
     "EventDispatcher",
     "Priority",
     "get_dispatcher",

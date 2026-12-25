@@ -22,7 +22,7 @@ function Waveform() {
 export default function VoiceBanner({ reply }: { reply: string }) {
   return (
     <div
-      className="panel relative mx-auto flex w-full max-w-[560px] items-center gap-3 px-5 py-3"
+      className="panel relative mx-auto flex h-auto min-h-[64px] w-full max-w-[560px] items-start gap-3 overflow-visible px-5 py-3"
       style={{ borderColor: "rgba(59,201,255,0.42)", boxShadow: "0 0 22px rgba(59,201,255,0.28)" }}
     >
       <Waveform />
@@ -33,7 +33,7 @@ export default function VoiceBanner({ reply }: { reply: string }) {
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.35 }}
-          className="line-clamp-2 flex-1 text-[18px] font-medium leading-snug text-white"
+          className="min-h-6 min-w-0 flex-1 overflow-visible whitespace-normal break-words text-[18px] font-medium leading-snug text-white"
         >
           {reply}
         </motion.p>

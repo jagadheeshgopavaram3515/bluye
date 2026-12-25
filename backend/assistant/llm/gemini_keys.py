@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import threading
 import time
+import json
+import re
+import random
 from typing import Any
 
 from assistant import config
@@ -34,6 +37,119 @@ class GeminiErrorType:
     SERVER_TRANSIENT = "SERVER_TRANSIENT"      # 500 / 502 / 503 / 504 / UNAVAILABLE
     NETWORK_ERROR = "NETWORK_ERROR"            # Timeout / Connection reset
     UNKNOWN = "UNKNOWN"
+
+
+class GeminiQuotaScope:
+    MODEL = "MODEL"
+    PROJECT = "PROJECT"
+    RPM = "RPM"
+    TPM = "TPM"
+    RPD = "RPD"
+    UNKNOWN = "UNKNOWN"
+
+
+class GeminiQuotaDimension:
+    RPM = "RPM"
+    TPM = "TPM"
+    RPD = "RPD"
+    UNKNOWN = "UNKNOWN"
+
+
+def error_details(exc: Exception) -> dict[str, Any]:
+    """Extract independent quota dimensions from Google's structured error."""
+    raw = str(exc) or ""
+    data = getattr(exc, "response_json", None)
+    if not isinstance(data, dict):
+        try:
+            data = json.loads(raw)
+        except Exception:
+            data = {}
+    text = json.dumps(data, ensure_ascii=False).upper() + " " + raw.upper()
+    violations = []
+    for detail in (data.get("error", {}).get("details", []) if isinstance(data, dict) else []):
+        if isinstance(detail, dict) and "quotaMetric" in detail:
+            violations.append(detail)
+        violations.extend(v for v in detail.get("violations", []) if isinstance(v, dict)) if isinstance(detail, dict) else None
+    joined = " ".join(json.dumps(v, ensure_ascii=False) for v in violations).upper() or text
+    dimension = GeminiQuotaDimension.UNKNOWN
+    if "PERDAY" in joined or "PER_DAY" in joined or "REQUESTS_PER_DAY" in joined:
+        dimension = GeminiQuotaDimension.RPD
+    elif "TOKEN" in joined and ("MINUTE" in joined or "PERMINUTE" in joined):
+        dimension = GeminiQuotaDimension.TPM
+    elif "PERMINUTE" in joined or "PER_MINUTE" in joined or "REQUESTS_PER_MINUTE" in joined:
+        dimension = GeminiQuotaDimension.RPM
+    dims = {}
+    for violation in violations:
+        dims.update(violation.get("quotaDimensions") or {})
+    model_dimension = dims.get("model")
+    project_dimension = dims.get("project")
+    if "PERPROJECT" in joined or "PROJECT" in joined or project_dimension:
+        scope = GeminiQuotaScope.PROJECT
+    elif model_dimension:
+        scope = GeminiQuotaScope.MODEL
+    else:
+        scope = GeminiQuotaScope.UNKNOWN
+    metric = None
+    m = re.search(r"quotaMetric[\"']?\s*[:=]\s*[\"']([^\"']+)", raw, re.I)
+    if m:
+        metric = m.group(1)
+    if metric is None and violations:
+        metric = next((v.get("quotaMetric") for v in violations if v.get("quotaMetric")), None)
+    retry_after = None
+    m = re.search(r"retryDelay[\"']?\s*[:=]\s*[\"']?([0-9]+(?:\.[0-9]+)?)", raw, re.I)
+    if m:
+        retry_after = float(m.group(1))
+    if retry_after is None and isinstance(data, dict):
+        for detail in data.get("error", {}).get("details", []):
+            if isinstance(detail, dict) and detail.get("retryDelay"):
+                value = str(detail["retryDelay"]).rstrip("s")
+                try:
+                    retry_after = float(value)
+                except ValueError:
+                    pass
+                break
+    limit = None
+    m = re.search(r"\blimit\s*[:=]\s*([0-9]+)", raw, re.I)
+    if m:
+        limit = int(m.group(1))
+    result = {
+        "quota_scope": scope,
+        "quota_dimension": dimension,
+        "quota_metric": metric,
+        "model_dimension": model_dimension,
+        "project_dimension": project_dimension,
+        "quota_limit": limit,
+        "retry_delay": retry_after,
+        "retry_after_s": retry_after,
+        "project_id": getattr(exc, "project_id", None),
+        "raw": raw[:1200],
+    }
+    # Backward-compatible alias for existing callers/tests.
+    result["scope"] = scope
+    return result
+
+
+class GeminiDispatchLimiter:
+    """Process-local admission control for all outbound generation attempts."""
+
+    def __init__(self):
+        self._condition = threading.Condition()
+        self._last_dispatch = 0.0
+
+    def acquire(self) -> None:
+        interval = max(0.0, float(config.GEMINI_MIN_DISPATCH_INTERVAL))
+        if interval <= 0:
+            return
+        with self._condition:
+            while True:
+                wait = interval - (time.monotonic() - self._last_dispatch)
+                if wait <= 0:
+                    self._last_dispatch = time.monotonic()
+                    return
+                self._condition.wait(timeout=wait)
+
+
+_DISPATCH_LIMITER = GeminiDispatchLimiter()
 
 
 # Architectural alias
@@ -114,6 +230,14 @@ class GeminiKeyManager:
         self._model_cooldowns: dict[tuple[str, str], float] = {}
         # (model, key) pairs confirmed 404 (does NOT poison other models on this key)
         self._model_unsupported: set[tuple[str, str]] = set()
+        self._project_ids = {
+            key: (config.GEMINI_KEY_PROJECT_IDS[slot - 1]
+                  if slot - 1 < len(config.GEMINI_KEY_PROJECT_IDS)
+                  and config.GEMINI_KEY_PROJECT_IDS[slot - 1] else None)
+            for slot, key in entries
+        }
+        self._project_cooldowns: dict[tuple[str, str], float] = {}
+        self._last_quota_failure: dict[tuple[str, str], dict[str, Any]] = {}
 
         # Legacy global compatibility map
         self._unavailable_until: dict[str, float] = {}
@@ -132,6 +256,10 @@ class GeminiKeyManager:
 
         # Model-specific checks if a model is specified
         if model:
+            project = self.project_id(key)
+            if self._now() < max(self._project_cooldowns.get((project, model), 0.0),
+                                 self._project_cooldowns.get((project, "*"), 0.0)):
+                return False
             if (model, key) in self._model_unsupported:
                 return False
             if self._now() < self._model_cooldowns.get((model, key), 0.0):
@@ -202,11 +330,11 @@ class GeminiKeyManager:
                 return
 
             expire_time = self._now() + self.cooldown_s
-            # Always update legacy map for backwards compatibility
-            self._unavailable_until[key] = expire_time
-
             if model:
                 self._model_cooldowns[(model, key)] = expire_time
+            else:
+                # Legacy callers without a model still receive global cooldown.
+                self._unavailable_until[key] = expire_time
 
             prev_slot = self._key_numbers.get(key, "?")
             # Advance sticky pointer sequentially
@@ -228,6 +356,29 @@ class GeminiKeyManager:
             slot = self._key_numbers.get(key, "?")
             log.info("[Gemini] Model %s unsupported for key slot_%s (key remains active for other models)",
                      model, slot)
+
+    def project_id(self, key: str) -> str:
+        return self._project_ids.get(key) or f"UNKNOWN:{self._key_numbers.get(key, '?')}"
+
+    def mark_quota_failure(self, key: str, model: str | None, exc: Exception) -> dict[str, Any]:
+        details = error_details(exc)
+        project = details.get("project_id") or self.project_id(key)
+        cooldown = details.get("retry_after_s") or self.cooldown_s
+        with self._lock:
+            if model:
+                self._model_cooldowns[(model, key)] = self._now() + cooldown
+            if config.GEMINI_ENABLE_QUOTA_TRACKING:
+                self._last_quota_failure[(project, model or "")] = details
+            # Sibling-key suppression is safe only when a real project ID is known.
+            if (config.GEMINI_ENABLE_PROJECT_AWARE_ROUTING
+                    and details.get("quota_scope") == GeminiQuotaScope.PROJECT
+                    and not project.startswith("UNKNOWN:")):
+                project_key = model if details.get("model_dimension") else "*"
+                self._project_cooldowns[(project, project_key)] = self._now() + cooldown
+        return details
+
+    def last_quota_failure(self, key: str, model: str | None = None) -> dict[str, Any] | None:
+        return self._last_quota_failure.get((self.project_id(key), model or ""))
 
     def mark_key_dead(self, key: str) -> None:
         """Record permanent authentication/credential revocation on a key."""
@@ -295,22 +446,36 @@ class GeminiModelsProxy:
     def _call(self, method_name: str, *args: Any, **kwargs: Any) -> Any:
         model = self._extract_model(args, kwargs)
         last_err: Exception | None = None
-        attempts = max(self._manager.get_key_count(), 1)
+        attempts = min(max(self._manager.get_key_count(), 1), config.GEMINI_MAX_KEY_ATTEMPTS)
 
-        for _ in range(attempts):
+        transient_retries = 0
+        for attempt in range(1, attempts + 1):
             try:
                 key, client = self._manager.get_client_for_model(model)
             except GeminiKeysExhaustedError:
                 break
 
             method = getattr(client.models, method_name)
+            started = time.perf_counter()
+            slot = self._manager._key_numbers.get(key, "?")
+            log.info("[GeminiAttempt] model=%s key_slot=%s key_suffix=...%s project=%s attempt=%s method=%s",
+                     model, slot, key[-4:], self._manager.project_id(key), attempt, method_name)
             try:
-                return method(*args, **kwargs)
+                _DISPATCH_LIMITER.acquire()
+                result = method(*args, **kwargs)
+                log.info("[GeminiAttempt] model=%s key_slot=%s status=success latency_ms=%.1f method=%s",
+                         model, slot, (time.perf_counter() - started) * 1000, method_name)
+                return result
             except Exception as exc:
                 last_err = exc
                 err_category = classify_error(exc)
+                details = error_details(exc)
+                log.warning("[GeminiAttempt] model=%s key_slot=%s status=error category=%s quota_scope=%s quota_metric=%s retry_after=%s latency_ms=%.1f method=%s",
+                            model, slot, err_category, details.get("scope"), details.get("quota_metric"),
+                            details.get("retry_after_s"), (time.perf_counter() - started) * 1000, method_name)
 
                 if err_category == GeminiErrorType.RATE_LIMIT:
+                    self._manager.mark_quota_failure(key, model, exc)
                     self._manager.mark_rate_limited(key, model)
                     continue
 
@@ -323,6 +488,14 @@ class GeminiModelsProxy:
                         self._manager.mark_model_unsupported(model, key)
                     # For a model 404, re-raise so caller can switch models on the same key
                     raise
+
+                if err_category in (GeminiErrorType.SERVER_TRANSIENT, GeminiErrorType.NETWORK_ERROR):
+                    if transient_retries < config.GEMINI_TRANSIENT_MAX_RETRIES:
+                        delay = min(config.GEMINI_TRANSIENT_BACKOFF_MAX_S,
+                                    config.GEMINI_TRANSIENT_BACKOFF_BASE_S * (2 ** transient_retries))
+                        transient_retries += 1
+                        time.sleep(delay + random.uniform(0.0, delay * 0.25))
+                        continue
 
                 if _should_rotate_key(exc):
                     self._manager.mark_rate_limited(key, model)
@@ -340,16 +513,22 @@ class GeminiModelsProxy:
     def generate_content_stream(self, *args: Any, **kwargs: Any) -> Any:
         model = self._extract_model(args, kwargs)
         last_err: Exception | None = None
-        attempts = max(self._manager.get_key_count(), 1)
+        attempts = min(max(self._manager.get_key_count(), 1), config.GEMINI_MAX_KEY_ATTEMPTS)
 
-        for _ in range(attempts):
+        transient_retries = 0
+        for attempt in range(1, attempts + 1):
             try:
                 key, client = self._manager.get_client_for_model(model)
             except GeminiKeysExhaustedError:
                 break
 
             yielded = False
+            started = time.perf_counter()
+            slot = self._manager._key_numbers.get(key, "?")
+            log.info("[GeminiAttempt] model=%s key_slot=%s key_suffix=...%s project=%s attempt=%s method=generate_content_stream",
+                     model, slot, key[-4:], self._manager.project_id(key), attempt)
             try:
+                _DISPATCH_LIMITER.acquire()
                 stream = getattr(client.models, "generate_content_stream")(*args, **kwargs)
                 for chunk in stream:
                     yielded = True
@@ -357,6 +536,10 @@ class GeminiModelsProxy:
                 return
             except Exception as exc:
                 last_err = exc
+                details = error_details(exc)
+                log.warning("[GeminiAttempt] model=%s key_slot=%s status=error category=%s quota_scope=%s quota_metric=%s retry_after=%s stream_started=%s latency_ms=%.1f method=generate_content_stream",
+                            model, slot, classify_error(exc), details.get("scope"), details.get("quota_metric"),
+                            details.get("retry_after_s"), yielded, (time.perf_counter() - started) * 1000)
                 # MID-STREAM INVARIANT: If tokens already yielded to TTS, NEVER retry/rotate!
                 if yielded:
                     log.warning("[Gemini] Error mid-stream after content yielded — aborting stream without retry")
@@ -365,6 +548,7 @@ class GeminiModelsProxy:
                 err_category = classify_error(exc)
 
                 if err_category == GeminiErrorType.RATE_LIMIT:
+                    self._manager.mark_quota_failure(key, model, exc)
                     self._manager.mark_rate_limited(key, model)
                     continue
 
@@ -376,6 +560,14 @@ class GeminiModelsProxy:
                     if model:
                         self._manager.mark_model_unsupported(model, key)
                     raise
+
+                if err_category in (GeminiErrorType.SERVER_TRANSIENT, GeminiErrorType.NETWORK_ERROR):
+                    if transient_retries < config.GEMINI_TRANSIENT_MAX_RETRIES:
+                        delay = min(config.GEMINI_TRANSIENT_BACKOFF_MAX_S,
+                                    config.GEMINI_TRANSIENT_BACKOFF_BASE_S * (2 ** transient_retries))
+                        transient_retries += 1
+                        time.sleep(delay + random.uniform(0.0, delay * 0.25))
+                        continue
 
                 if _should_rotate_key(exc):
                     self._manager.mark_rate_limited(key, model)

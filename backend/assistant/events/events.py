@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from assistant.memory.schema import MemoryObject
+
 
 @dataclass(frozen=True)
 class ConversationFinishedEvent:
@@ -32,3 +34,15 @@ class ConversationFinishedEvent:
     language: str = ""
     speaker_role: str = "primary"
     meta: dict = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class MemoryUnderstoodEvent:
+    """Canonical memory extracted from a finished turn.
+
+    Published by the Memory Understanding worker after ``ConversationFinishedEvent``.
+    Existing workers consume ``memories`` so they do not each parse raw language.
+    """
+
+    conversation: ConversationFinishedEvent
+    memories: list[MemoryObject] = field(default_factory=list)

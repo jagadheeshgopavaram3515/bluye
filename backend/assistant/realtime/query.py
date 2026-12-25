@@ -235,6 +235,40 @@ def understand(text, now: datetime, country=""):
     return replace(intent, entity=entity, entity_type=kind, entity_aliases=aliases,
                    entity_confidence=confidence, location=location, search_query=normalize(search))
 
+_legacy_understand = understand
+
+def clear_normal(text):
+    """Only decisive conversational/educational requests bypass the classifier."""
+    return has(normalize(text), r"^(?:explain\b|define\b|how (?:does|do)\b|tell me a (?:joke|story)\b|what (?:is|are) (?:a |an |the )?(?:movie ratings?|stock markets?|cricket rules)\b|hello\b|hi\b)")
+
+def understand(text, now: datetime, country=""):
+    intent = _legacy_understand(text, now, country)
+    q = normalize(text)
+    if clear_normal(q):
+        return replace(intent, requires_realtime=False, reason="clear_normal")
+    categories = (
+        (r"humidity|wind speed|sunrise|sunset|rainfall|vaathavaranam|varsham|వాతావరణ|వర్షం|मौसम", "weather", "", "location"),
+        (r"basketball|tennis|points table|standings|fixtures|match results|(?:match|cricket|football|sports) schedule|స్కోర్|स्कोर", "sports", "score", "team"),
+        (r"exchange rate|currency rate|silver price|current market", "price", "price", "product"),
+        (r"latest developments|live updates|what happened today", "news", "", "topic"),
+        (r"latest version|new version|release date|newly launched|product launch|software update|current specifications|latest features|latest update", "product", "release", "product"),
+    )
+    if not intent.requires_realtime:
+        for pattern, topic, metric, kind in categories:
+            if has(q, pattern):
+                intent = replace(intent, topic=topic, metric=metric, entity_type=kind, requires_realtime=True, reason="expanded_topic")
+                break
+    movie = re.search(r"(?:rating|reviews?|public talk|box office|collection)\s+(?:of|for|on)\s+(.+?)[?.!]*$|^is\s+(.+?)\s+worth watching|^what is\s+(.+?)['’]s\s+(?:IMDb\s+)?rating", q, re.I)
+    title = next((g for g in movie.groups() if g), "") if movie else ""
+    possessive = re.search(r"(?:what is\s+)?(.+?)['’]s\s+IMDb rating", q, re.I)
+    if possessive:
+        title = possessive[1]
+    if title and not has(title, r"^(?:a|an|the new movie|movie|film)\b"):
+        intent = replace(intent, entity=title.strip(), topic="movie", entity_type="movie", metric="box_office_collection" if has(q, COLLECTION) else "review", requires_realtime=True, search_query=title.strip()+" movie review", entity_confidence=.8, reason="movie_question")
+    if has(q, r"IMDb|audience response|opening weekend|first.day collection|worldwide collection|రేటింగ్|సినిమా.*సమీక్ష|movie ka review"):
+        intent = replace(intent, topic="movie", entity_type="movie", metric="review", requires_realtime=True, reason="movie_metric")
+    return intent
+
 def prepare(query, now):
     intent = understand(query, now)
     return intent.search_query, intent.topic == "movie"

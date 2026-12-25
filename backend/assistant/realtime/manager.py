@@ -14,7 +14,7 @@ from assistant import config
 from assistant.core.log import get
 from assistant.time_context import now as local_now
 from assistant.realtime import cache, sanitize
-from assistant.realtime.query import SearchIntent, understand
+from assistant.realtime.query import SearchIntent, understand, clear_normal
 from assistant.realtime.providers import SearchStatus, SearchResponse, SearchResult, DuckDuckGoProvider, BingLibraryProvider, get_provider, REQUEST_ID
 from assistant.realtime.extractor import SourceExtractor
 from assistant.realtime.validation import Evidence, SOCIAL
@@ -119,6 +119,9 @@ class RealTimeManager:
         if intent.requires_realtime:
             log.info("[REALTIME_DETECTION] route=rules search=true")
             return True
+        if clear_normal(query):
+            log.info("[REALTIME] trigger=rules topic=%s metric=%s confidence=1 decision=NO_SEARCH", intent.topic, intent.metric)
+            return False
         if self._intent_client is None:
             return False
         start = time.monotonic()

@@ -28,7 +28,7 @@ from api import trace
 from assistant import config
 from assistant.core.log import get
 from assistant.events.dispatcher import Priority, get_dispatcher
-from assistant.events.events import ConversationFinishedEvent
+from assistant.events.events import ConversationFinishedEvent, MemoryUnderstoodEvent
 
 log = get("events.routine")
 
@@ -224,7 +224,36 @@ def handle(event: ConversationFinishedEvent) -> None:
              routine["activity"], routine["time24"], routine["frequency"], text[:80])
 
 
+def handle_understood(event: MemoryUnderstoodEvent) -> None:
+    """Store canonical routine objects from the shared understanding layer."""
+    for memory in event.memories:
+        if memory.type != "routine":
+            continue
+        if memory.confidence < config.MEMORY_ROUTINE_CONFIDENCE_THRESHOLD:
+            log.info("ROUTINE_WORKER ignored low-confidence memory id=%s confidence=%.2f",
+                     memory.id, memory.confidence)
+            continue
+        payload = memory.payload or {}
+        activity = (payload.get("activity") or "").strip()
+        time_display = (payload.get("time") or "").strip()
+        time24 = (payload.get("time24") or "").strip()
+        days = payload.get("days") or list(_ALL_DAYS)
+        frequency = payload.get("frequency") or "daily"
+        action = payload.get("action") or "create"
+        if not activity:
+            continue
+        if action in {"delete", "deactivate", "archive"}:
+            delete(activity)
+            continue
+        if not time_display or not time24:
+            continue
+        upsert(activity, time_display, time24, days, frequency,
+               source=f"canonical:{memory.language or 'unknown'}")
+        log.info("ROUTINE_WORKER canonical learned %r @ %s (%s) confidence=%.2f",
+                 activity, time24, frequency, memory.confidence)
+
+
 def register(dispatcher=None) -> None:
     (dispatcher or get_dispatcher()).subscribe(
-        ConversationFinishedEvent, handle,
+        MemoryUnderstoodEvent, handle_understood,
         priority=Priority.MEDIUM, name="routine_worker")

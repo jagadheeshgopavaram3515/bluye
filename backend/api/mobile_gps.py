@@ -17,6 +17,7 @@ mirroring DashboardState so it is safe under the async server + worker threads.
 """
 from __future__ import annotations
 
+import asyncio
 import threading
 import time
 from typing import Any
@@ -24,10 +25,27 @@ from typing import Any
 from fastapi import WebSocket, WebSocketDisconnect
 
 from api import trace
+from api.phone_bridge import phone_bridge
+from api.speech_bridge import speech_bridge
 from assistant import config
 from assistant.core.log import get
 
 log = get("mobile_gps")
+
+
+def _handle_phone_event(msg: dict) -> None:
+    """A phone-originated event (e.g. an incoming call). Speak it, fire-and-forget,
+    so the GPS receive loop is never blocked. SpeechBridge waits for an idle moment,
+    so this never interrupts an ongoing conversation."""
+    event = msg.get("event")
+    if event == "incoming_call":
+        who = (msg.get("name") or msg.get("number") or "Someone").strip()
+        try:
+            asyncio.get_event_loop().create_task(speech_bridge.speak(f"{who} is calling."))
+        except RuntimeError:
+            pass
+    elif event == "call_ended":
+        pass  # reserved for future spoken confirmations
 
 # A fix older than this (no fresh frame received) is reported as disconnected.
 # Configurable via MOBILE_GPS_TIMEOUT_SECONDS; generous by default so a stationary
@@ -83,7 +101,7 @@ class MobileGpsManager:
             self._last_update = time.time()
             self._last_monotonic = time.monotonic()
             self._was_connected = True
-        log.info("GPS_UPDATE %.6f %.6f", latitude, longitude)
+        log.info("GPS_UPDATE_RECEIVED")
         return True
 
     def is_connected(self) -> bool:
@@ -97,7 +115,12 @@ class MobileGpsManager:
         )
         # Log the falling edge exactly once: a live stream that just went stale.
         if self._was_connected and not connected:
-            log.warning("GPS_TIMEOUT")
+            age = (
+                time.monotonic() - self._last_monotonic
+                if self._last_monotonic is not None else None
+            )
+            log.warning("GPS_TIMEOUT age_s=%.1f threshold_s=%.1f",
+                        age if age is not None else -1, STALE_TIMEOUT_S)
         self._was_connected = connected
         return connected
 
@@ -128,6 +151,9 @@ async def ws_mobile(websocket: WebSocket) -> None:
     client = getattr(websocket, "client", None)
     cid = f"{getattr(client, 'host', '?')}:{getattr(client, 'port', '?')}"
     trace.log("MOBILE GPS CONNECTED", None, client=cid)
+    # The same socket now also carries Pi->phone commands and phone->Pi results
+    # (PhoneCommandBridge). GPS is unchanged; this is purely additive.
+    phone_bridge.register(websocket)
     try:
         while True:
             msg = await websocket.receive_json()
@@ -137,6 +163,14 @@ async def ws_mobile(websocket: WebSocket) -> None:
             if mtype == "ping":
                 # Optional keepalive support; harmless if the client never pings.
                 await websocket.send_json({"type": "pong"})
+                continue
+            if mtype == "command_result":
+                # Reply to a Pi->phone command; resolve the waiting Future.
+                phone_bridge.resolve(msg.get("cmd_id", ""), msg)
+                continue
+            if mtype == "phone_event":
+                # Phone-originated event (incoming call, etc.) — Bluye speaks it.
+                _handle_phone_event(msg)
                 continue
             if mtype != "gps_update":
                 continue  # ignore anything that isn't a GPS frame
@@ -152,4 +186,5 @@ async def ws_mobile(websocket: WebSocket) -> None:
     except Exception as exc:  # never let one bad frame crash the endpoint
         trace.failure("MOBILE_GPS", exc, None)
     finally:
+        phone_bridge.unregister(websocket)
         trace.log("MOBILE GPS DISCONNECTED", None, client=cid)

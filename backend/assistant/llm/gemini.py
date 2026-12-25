@@ -24,6 +24,9 @@ from assistant.realtime import RealTimeManager
 from assistant.realtime.manager import RealtimeStatus, RealtimeOutcome
 from assistant.realtime.query import understand
 from assistant.time_context import now as local_now
+from assistant.llm.interpretation import StructuredGeneration, parse_response
+from assistant.llm.response_guard import align_response
+from assistant.understanding.engine import InputInterpretation
 
 log = get("gemini")
 _SENTENCE_END = re.compile(r"(?<=[.!?।])\s+|\n+")
@@ -150,6 +153,24 @@ class GeminiClient:
         # Real-time knowledge layer: shares this client so its optional
         # summariser doesn't open a second connection.
         self.realtime = RealTimeManager(gemini_client=self._client)
+
+    def _model_priority(self) -> list[str]:
+        """Configured model-first order; registry never reorders it by latency."""
+        try:
+            from assistant.llm.gemini_registry import GEMINI_REGISTRY
+            discovered = set(GEMINI_REGISTRY.discovered_models)
+            retired = set(GEMINI_REGISTRY.retired_models)
+        except Exception:
+            discovered, retired = set(), set()
+        models = list(config.GEMINI_MODEL_PRIORITY)
+        if self.model and self.model not in models:
+            models.insert(0, self.model)
+        # A partial registry cache is advisory only. Missing entries are not
+        # proof that a configured model is unavailable.
+        models = [m for m in models if m not in retired]
+        if not config.GEMINI_ENABLE_LEGACY_FALLBACK:
+            models = [m for m in models if m != "gemini-2.5-flash-lite"]
+        return (models or [self.model])[:config.GEMINI_MAX_MODEL_FALLBACKS + 1]
 
     def _build_prompt(self, user_text: str, realtime_context: str = "") -> str:
         speaker_role = self._classify_speaker(user_text)
@@ -310,21 +331,9 @@ class GeminiClient:
 
         prompt = self._build_prompt(user_text)
 
-        # Try the primary model, then fall back to others on a rate-limit (429),
-        # so a momentary per-minute cap doesn't turn into "I can't do that".
-        models = [self.model] + [m for m in config.GEMINI_FALLBACK_MODELS
-                                 if m and m != self.model]
-        # Try the primary model, then fall back to dynamic verified models on rate-limit (429)
-        # or model retirement (404), so momentary limits or Google deprecations don't fail the turn.
-        try:
-            from assistant.llm.gemini_registry import GEMINI_REGISTRY
-            discovered_fallbacks = GEMINI_REGISTRY.get_fallback_models()
-        except Exception:
-            discovered_fallbacks = []
-
-        candidate_fallbacks = discovered_fallbacks or config.GEMINI_FALLBACK_MODELS
-        primary = self.model or getattr(config, "GEMINI_PRIMARY_MODEL", "gemini-flash-lite-latest")
-        models = [primary] + [m for m in candidate_fallbacks if m and m != primary]
+        # MODEL-FIRST: the proxy exhausts eligible keys inside each model before
+        # this outer loop advances to the next configured model.
+        models = self._model_priority()
         last_err = None
         for model in models:
             buffer = ""
@@ -408,6 +417,110 @@ class GeminiClient:
 
         # Every model was rate-limited.
         yield self._fallback(user_text, last_err)
+
+    def stream_with_interpretation(self, user_text: str,
+                                   local: InputInterpretation | None = None
+                                   ) -> StructuredGeneration:
+        """One Gemini request returning plain spoken text plus optional metadata.
+
+        The dashboard already buffers the generated stream before its ``done``
+        event, so this method keeps that contract while parsing an optional
+        delimiter envelope. If the model returns ordinary text or malformed
+        metadata, the text remains speakable and Stage 1 supplies fallback data.
+        """
+        realtime_context = ""
+        if self.realtime.needs_realtime(user_text):
+            try:
+                outcome = self.realtime.lookup(user_text)
+            except Exception as exc:
+                log.warning("[STAGE2] realtime lookup unavailable type=%s", type(exc).__name__)
+                outcome = RealtimeOutcome(
+                    "lookup-error", understand(user_text, local_now(), config.REALTIME_GL),
+                    RealtimeStatus.SEARCH_UNAVAILABLE,
+                )
+            if outcome.status != RealtimeStatus.SUCCESS:
+                return StructuredGeneration(outcome.failure_reply(), parse_response("", local).interpretation)
+            realtime_context = outcome.context
+        prompt = self._build_prompt(user_text, realtime_context=realtime_context)
+        prompt += (
+            "\nSTAGE 2 OUTPUT PROTOCOL: Return exactly one spoken reply wrapped in "
+            "[[BLUYE_REPLY]] and [[/BLUYE_REPLY]]. After it, return compact JSON "
+            "wrapped in [[BLUYE_META]] and [[/BLUYE_META]]. The JSON keys are "
+            "intent, user_affect, assistant_stance, response_tone, "
+            "reaction_candidate, reaction_reason, confidence. Use only controlled "
+            "labels. The metadata is advisory and must never appear inside the "
+            "spoken reply. Use meaningful labels when the message provides evidence: "
+            "do not default to OTHER or UNKNOWN for ordinary questions, success, "
+            "frustration, sadness, disappointment, humour, or teasing. Distinguish "
+            "literal positivity from sarcasm, and frustration from humour. Choose "
+            "assistant_stance independently: be SUPPORTIVE/CALM for genuine distress, "
+            "PLAYFUL only for clear teasing or humour, and do not mock technical "
+            "difficulty. For prolonged debugging frustration, acknowledge the "
+            "frustration and offer practical help; do not blame, insult, threaten, "
+            "or joke at the user's expense. Keep dragon flavour respectful when the "
+            "stance is CALM or SUPPORTIVE. Choose reaction_candidate NONE unless clearly justified. "
+            "Understand code-switched and native-script English, Telugu (including Telugish), "
+            "and Hindi (including Hinglish), including context such as navvu/comedy/నవ్వు/జోకులు/నవ్వాగట్లేదు "
+            "and hasi/mazaak/हंसी/मज़ाक/चुटकुले for humour (LAUGH), kopam/chiraku/కోపం and gussa/pareshan/गुस्सा "
+            "for genuine distress, and direct food-sharing or hunger questions addressed to Bluye "
+            "(e.g. hungry/ఆకలేస్తుందా/నీకు ఆకలి/బిర్యానీ కావాలా, भूख लगी है/खाना खाओगे) for HUNGRY. Do not treat a quoted, "
+            "explanatory, third-person, or action-request mention as the user's emotion. "
+            "Local input signals follow; refine them if uncertain: "
+            f"{local.to_dict() if local else {}}"
+        )
+        raw = ""
+        last_exc: Exception | None = None
+        stream_started = False
+        chunks_received = 0
+        content_delivered = False
+        for model in self._model_priority():
+            try:
+                stream = self._client.models.generate_content_stream(model=model, contents=prompt)
+                pieces = []
+                for chunk in stream:
+                    stream_started = True
+                    chunks_received += 1
+                    pieces.append(getattr(chunk, "text", "") or "")
+                raw = "".join(pieces).strip()
+                if raw:
+                    break
+            except Exception as exc:
+                last_exc = exc
+                if stream_started or chunks_received:
+                    log.warning("[STAGE2] buffered stream failed after partial content; no model retry chunks=%s",
+                                chunks_received)
+                    return StructuredGeneration(self._fallback(user_text, exc),
+                                                parse_response("", local).interpretation)
+                # The key proxy has exhausted eligible keys for this model.
+                # No user-visible output exists yet, so advance in priority order.
+                log.warning("[STAGE2] model=%s generation failed type=%s; trying next priority model",
+                            model, type(exc).__name__)
+        if not raw:
+            return StructuredGeneration(self._fallback(user_text, last_exc or RuntimeError("empty response")),
+                                        parse_response("", local).interpretation)
+        parsed = parse_response(raw, local)
+        if not parsed.reply:
+            return StructuredGeneration(self._fallback(user_text, RuntimeError("empty response")), parsed.interpretation)
+        guard = align_response(
+            parsed.reply,
+            parsed.interpretation.assistant_stance,
+            user_affect=parsed.interpretation.user_affect,
+            response_tone=parsed.interpretation.response_tone,
+            context=user_text,
+        )
+        if guard.intervened:
+            log.warning("[RESPONSE_GUARD] stance=%s reasons=%s", parsed.interpretation.assistant_stance, guard.reasons)
+        content_delivered = bool(guard.reply)
+        log.info("[STAGE2] stream_started=%s chunks_received=%s content_delivered=%s",
+                 stream_started, chunks_received, content_delivered)
+        self._remember_current_speaker(user_text, guard.reply)
+        return StructuredGeneration(
+            reply=guard.reply,
+            interpretation=parsed.interpretation,
+            original_reply=parsed.reply,
+            guard_intervened=guard.intervened,
+            guard_reasons=guard.reasons,
+        )
 
     def _realtime_answer(self, user_text, outcome):
         """Retrieved evidence enters generation; failures use source wording."""

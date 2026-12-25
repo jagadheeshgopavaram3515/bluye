@@ -155,6 +155,85 @@ def detect_beast_command(message: str) -> str | None:
     return None
 
 
+# ---- Android companion commands (Bluye V2) ----------------------------------
+# Deterministic, pre-Gemini. Each maps a spoken command to a lightweight JSON
+# action the phone executes. Patterns are conservative (require the media noun /
+# a command structure) so ordinary conversation is never hijacked.
+_PH_VOL_UP = re.compile(r"\b(?:volume up|turn (?:it |the )?(?:volume )?up|increase (?:the )?volume|louder|raise (?:the )?volume)\b", re.I)
+_PH_VOL_DOWN = re.compile(r"\b(?:volume down|turn (?:it |the )?(?:volume )?down|decrease (?:the )?volume|lower (?:the )?volume|quieter|softer)\b", re.I)
+_PH_NEXT = re.compile(r"\b(?:next\s+(?:song|track)|skip(?:\s+(?:this|the)\s+(?:song|track))?|play next)\b", re.I)
+_PH_PREV = re.compile(r"\b(?:previous\s+(?:song|track)|last song|go back a (?:song|track)|play previous)\b", re.I)
+_PH_PAUSE = re.compile(r"\b(?:pause(?:\s+(?:the\s+)?(?:music|song|playback))?)\b", re.I)
+_PH_RESUME = re.compile(r"\b(?:resume(?:\s+(?:the\s+)?(?:music|song))?|unpause|continue (?:the )?(?:music|song))\b", re.I)
+_PH_STOP = re.compile(r"\bstop\s+(?:the\s+)?(?:music|song|playback)\b", re.I)
+_PH_PLAY = re.compile(r"\b(?:play\s+(?:some\s+|the\s+|a\s+)?(?:music|songs?)|start (?:the )?music|put on (?:some )?music)\b", re.I)
+_PH_ANSWER = re.compile(r"\b(?:answer(?: the call)?|pick up|accept the call|take the call)\b", re.I)
+_PH_END = re.compile(r"\b(?:hang up|end (?:the )?call|drop the call|cut the call)\b", re.I)
+_PH_REJECT = re.compile(r"\b(?:reject(?: it| the call)?|decline(?: the call)?|ignore the call)\b", re.I)
+_PH_CALL = re.compile(
+    r"^(?:hey\s+)?(?:bluye[,\s]+)?(?:can you\s+|please\s+)?"
+    r"(?:call|dial|phone|ring)\s+"
+    r"(?P<who>(?:\+?\d[\d\s-]{4,20}|[a-z][\w .'-]{0,40}))$",
+    re.I,
+)
+_PH_BATTERY = re.compile(r"\b(?:battery|how much (?:battery|charge)|phone charge|charge level)\b", re.I)
+_PH_WHO = re.compile(r"^who(?:'s| is)\s+(?P<who>[a-z][\w .'-]{0,40})\??$", re.I)
+# Targets that are pronouns/time words are never a contact to dial.
+_NOT_A_NAME = {"you", "me", "him", "her", "them", "back", "later", "again",
+               "now", "someone", "somebody", "up"}
+
+
+def detect_phone_command(message: str) -> dict | None:
+    """Map a spoken command to an Android companion action, or None.
+
+    Returns ``{"action": str, "params": dict}``. Deterministic; runs before Gemini
+    so a media/call/battery command never spends an LLM call.
+    """
+    t = (message or "").strip()
+    if not t:
+        return None
+    # Music (specific volume/next/prev before generic play/pause).
+    if _PH_VOL_UP.search(t):
+        return {"action": "music.volume_up", "params": {}}
+    if _PH_VOL_DOWN.search(t):
+        return {"action": "music.volume_down", "params": {}}
+    if _PH_NEXT.search(t):
+        return {"action": "music.next", "params": {}}
+    if _PH_PREV.search(t):
+        return {"action": "music.previous", "params": {}}
+    if _PH_STOP.search(t):
+        return {"action": "music.stop", "params": {}}
+    if _PH_PAUSE.search(t):
+        return {"action": "music.pause", "params": {}}
+    if _PH_RESUME.search(t):
+        return {"action": "music.resume", "params": {}}
+    if _PH_PLAY.search(t):
+        return {"action": "music.play", "params": {}}
+    # Calls (end/answer/reject before "call <name>").
+    if _PH_ANSWER.search(t):
+        return {"action": "call.answer", "params": {}}
+    if _PH_END.search(t):
+        return {"action": "call.end", "params": {}}
+    if _PH_REJECT.search(t):
+        return {"action": "call.reject", "params": {}}
+    m = _PH_CALL.search(t)
+    if m:
+        who = m.group("who").strip(" ?.")
+        first = who.split()[0].lower() if who.split() else ""
+        if first and first not in _NOT_A_NAME:  # "call you later" -> not a dial
+            return {"action": "call.dial", "params": {"target": who}}
+    # Battery.
+    if _PH_BATTERY.search(t):
+        return {"action": "battery.status", "params": {}}
+    # Contacts ("who is Raj?").
+    m = _PH_WHO.search(t)
+    if m:
+        who = m.group("who").strip(" ?.")
+        if who.lower() not in _NOT_A_NAME:
+            return {"action": "contacts.search", "params": {"query": who}}
+    return None
+
+
 # ---- language detection (from the REPLY's script — no Gemini) ----------------
 _TELUGU = re.compile(r"[ఀ-౿]")
 _DEVANAGARI = re.compile(r"[ऀ-ॿ]")

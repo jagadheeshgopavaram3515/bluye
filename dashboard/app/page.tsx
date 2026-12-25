@@ -27,8 +27,6 @@ import BluyeAvatar from "@/components/BluyeAvatar";
 import VoiceBanner from "@/components/VoiceBanner";
 import MusicPanel from "@/components/MusicPanel";
 import NavigationClarify from "@/components/NavigationClarify";
-import FuelCard from "@/components/FuelCard";
-import BatteryCard from "@/components/BatteryCard";
 import VoiceController from "@/components/VoiceController";
 import BackendStatus from "@/components/BackendStatus";
 
@@ -37,6 +35,7 @@ export default function Page() {
   const [localPlayback, setLocalPlayback] = useState<{
     state: "speaking" | "idle";
     emotion?: string;
+    turnId?: string | null;
   } | null>(null);
   const [route, setRoute] = useState<NavigationRoute | null>(null);
   const [scale, setScale] = useState(1);
@@ -57,12 +56,14 @@ export default function Page() {
   const showNav = !!route?.active;
   const clarifying = !!route?.clarification?.active && !route?.active;
 
-  // The local audio element knows the exact frame playback starts. Use that
-  // signal for the avatar, then hand control back once the pushed backend state
-  // catches up. This removes visible listening lag without changing lifecycle
-  // ownership or the backend/dashboard broadcaster.
+  // The local audio element knows the exact frame playback starts. A reaction
+  // must remain authoritative while TTS is speaking: the backend state often
+  // says only "speaking" with generic "Talking", which used to erase
+  // laughing/anger/hungry immediately after it was selected.
   useEffect(() => {
-    if (localPlayback?.state === s.state) setLocalPlayback(null);
+    if (localPlayback?.state === "idle" && s.state === "idle") {
+      setLocalPlayback(null);
+    }
   }, [s.state, localPlayback]);
 
   const avatarState = localPlayback?.state ?? s.state;
@@ -83,7 +84,12 @@ export default function Page() {
         style={{ width: 1280, height: 720, transform: `scale(${scale})` }}
       >
         {/* ---- background video (full screen, no bars) ---- */}
-        <BluyeAvatar state={avatarState} emotion={avatarEmotion} mode={String(s.mode)} />
+        <BluyeAvatar
+          state={avatarState}
+          emotion={avatarEmotion}
+          mode={String(s.mode)}
+          turnId={localPlayback?.turnId ?? s.turn_id ?? null}
+        />
 
         {/* ---- edge vignette: darkens panel zones, keeps avatar bright. No blur. ---- */}
         <div
@@ -105,20 +111,6 @@ export default function Page() {
           {/* left: speedometer */}
           <div className="absolute left-[26px] top-[150px]">
             <Speedometer speed={s.speed} rpm={s.rpm} gear={s.gear} />
-          </div>
-
-          {/* left bottom: ODO / TRIP */}
-          <div className="absolute bottom-[30px] left-[40px] flex items-center gap-8 text-[14px]">
-            <div className="flex items-baseline gap-2">
-              <span className="text-[12px] font-semibold tracking-[0.18em] text-cyan">ODO</span>
-              <span className="font-semibold tabular-nums text-white">2564</span>
-              <span className="text-[#8fb2d8]">km</span>
-            </div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-[12px] font-semibold tracking-[0.18em] text-cyan">TRIP A</span>
-              <span className="font-semibold tabular-nums text-white">128.6</span>
-              <span className="text-[#8fb2d8]">km</span>
-            </div>
           </div>
 
           {/* Active navigation: a dedicated motorcycle-GPS panel on the right —
@@ -153,12 +145,6 @@ export default function Page() {
             {clarifying && route && <NavigationClarify route={route} />}
           </AnimatePresence>
 
-          {/* right bottom: fuel + battery */}
-          <div className="absolute bottom-[30px] right-[26px] grid w-[300px] grid-cols-2 gap-3">
-            <FuelCard fuel={s.fuel} />
-            <BatteryCard battery={s.battery} />
-          </div>
-
           {/* center bottom: voice banner */}
           <div className="absolute bottom-[110px] left-1/2 w-[560px] -translate-x-1/2">
             <VoiceBanner reply={s.reply} />
@@ -190,7 +176,16 @@ export default function Page() {
 
         {/* dashboard's own voice client (mic + auto-start pickup line) */}
         <VoiceController
-          onPlaybackState={(state, emotion) => setLocalPlayback({ state, emotion })}
+          onPlaybackState={(state, emotion, turnId) => {
+            console.log("[REACTION_AUDIT] avatar_state_updated", {
+              turn_id: turnId ?? s.turn_id ?? null,
+              state,
+              emotion: emotion ?? null,
+              prev_state: localPlayback?.state ?? null,
+              prev_emotion: localPlayback?.emotion ?? null,
+            });
+            setLocalPlayback({ state, emotion, turnId: turnId ?? null });
+          }}
         />
       </div>
     </main>
