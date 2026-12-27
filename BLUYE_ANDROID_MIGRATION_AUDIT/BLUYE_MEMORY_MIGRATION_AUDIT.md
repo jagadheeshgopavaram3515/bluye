@@ -1,0 +1,17 @@
+# Memory migration audit
+VERIFIED: memory/store.py facade, MemoryEngine record_exchange/build_context/_consolidate, schema.JSONStore, working.WorkingMemory, canonical_worker.CanonicalMemoryWorker, lifecycle.CanonicalMemoryStore, registry, embeddings, vector_index, events/bootstrap.py and events/dispatcher.py. Prior detailed source audit: ../docs/MEMORY_ARCHITECTURE_AUDIT_CURRENT.md.
+
+Two paths coexist: direct exchange -> working/relationship -> queued indexing/consolidation, and ConversationFinishedEvent -> deterministic understanding -> MemoryUnderstoodEvent -> canonical/graph/routine/place consumers. EventDispatcher queue is 512; MemoryEngine and canonical worker queues are 256. They are process threads, not Android persistent jobs.
+
+JSON records preserve profile, working state, projects, episodes, emotions, relationship, canonical version/history and graph; NumPy vectors plus metadata preserve retrieval. Routines and personal places also live in data stores outside the seven-layer abstraction. Docker data persists through host bind mount; an APK must import an explicit export, not assume D:/ or /app/data exists.
+
+Context: profile/milestones are personal/recall gated; relationship, projects, indexed matches, emotions and working state are budgeted. Defaults include 24 working turns, 20-exchange consolidation, top-k 6, 2600 characters, similarity .30 normal/.05 recall, vector cap 5000. Canonical registry declares more types than any one parser necessarily extracts.
+
+Observed blockers remain in current source: no record_canonical_memories method found in MemoryEngine while canonical worker calls it; routine/place confidence settings referenced by workers were absent in inspected config. Earlier tests reproduced three AttributeErrors. Therefore current canonical file persistence is not proof of successful recall. These defects require a separate authorized repair phase before migration parity can be defined.
+
+No core memory operation inherently requires FastAPI. FastAPI startup starts event workers/reminder loops; Android must explicitly own startup, durable completion and recovery. Persist jobs before work, resume after process death, use transactional repository writes. Use WorkManager for deferrable consolidation; immediate conversation work belongs to active session execution. Do not assume periodic jobs fire at exact routine times.
+
+SQLite mapping (PROPOSED): conversations/turns, profile fields, projects, episodes, emotional records, relationship/milestones, canonical records/history, graph nodes/edges, routines, places, vector metadata/vectors, pending jobs and migrations. Preserve IDs, timestamps, language, confidence, importance, versions and active flags. Keep original JSON exports and vector backend/dimension; rebuild incompatible vectors while retaining text. Import to temporary database, verify counts/references/hash manifests, commit atomically; retain rollback backup. No import performed.
+
+Hash embeddings are token hashing, not multilingual semantics. Changing embedder requires retrieval benchmarks and versioned reindexing. JSONStore uses atomic replacement per document but not multi-file transactions and swallows save errors. Canonical delete is soft deletion with history, not secure erasure. Preserve semantics while designing explicit cross-store deletion and retention. Memory access offline is feasible; Gemini consolidation and new reasoning remain online.
+
