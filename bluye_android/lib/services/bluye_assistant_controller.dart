@@ -9,11 +9,12 @@ import 'gemini_client.dart';
 import 'memory_store.dart';
 import 'navigation_intent_parser.dart';
 import 'navigation_service.dart';
+import 'realtime_search_service.dart';
 
 /// Drives Bluye's assistant presentation state (`idle | listening | thinking | speaking`),
 /// reaction emotion (`Talking | laughing | anger | hungry | sad | curious | greeting | goodbye`),
 /// mode (`normal | beast`), real microphone VAD capture, Gemini STT + 7-key LLM,
-/// SQLite conversation memory, Edge-TTS playback, and voice-controlled navigation.
+/// SQLite Memory V2, Realtime Search, Edge-TTS playback, and voice-controlled navigation.
 class BluyeAssistantController extends ChangeNotifier {
   BluyeAssistantController({
     required NavigationService navigationService,
@@ -22,12 +23,14 @@ class BluyeAssistantController extends ChangeNotifier {
     required EdgeTtsClient ttsClient,
     required MemoryStore memoryStore,
     required CredentialStore credentialStore,
+    RealtimeSearchService? realtimeSearch,
   })  : _navigation = navigationService,
         _audio = audioCapture,
         _gemini = geminiClient,
         _tts = ttsClient,
         _memory = memoryStore,
-        _credentials = credentialStore;
+        _credentials = credentialStore,
+        _realtime = realtimeSearch;
 
   final NavigationService _navigation;
   final AudioCaptureSource _audio;
@@ -35,6 +38,7 @@ class BluyeAssistantController extends ChangeNotifier {
   final EdgeTtsClient _tts;
   final MemoryStore _memory;
   final CredentialStore _credentials;
+  final RealtimeSearchService? _realtime;
 
   StreamSubscription<AudioCaptureEvent>? _audioSub;
   String _state = 'idle';
@@ -221,7 +225,12 @@ class BluyeAssistantController extends ChangeNotifier {
     _reply = '"$prompt"';
     notifyListeners();
 
+    final isGuest = RegExp(
+      r'\b(?:i\s+am|i\x27m|im|this\s+is)\b.{0,30}\b(?:friend|guest|brother|sister|cousin)\b',
+      caseSensitive: false,
+    ).hasMatch(prompt);
     await _memory.appendTurn('user', prompt);
+    await _memory.extractAndStoreFromText(prompt, isGuest: isGuest);
 
     // 1. Deterministic Navigation + Beast router (zero LLM latency)
     final navIntent = NavigationIntentParser.parse(prompt);
@@ -266,7 +275,7 @@ class BluyeAssistantController extends ChangeNotifier {
         break;
     }
 
-    // 2. Deterministic local time/date commands
+    // 2. Deterministic local time/date & memory delete commands
     final low = prompt.toLowerCase();
     if (RegExp(r'\bwhat(?:\x27s|\s+is)?\s+(?:the\s+)?time\b|\bcurrent\s+time\b')
         .hasMatch(low)) {
@@ -278,9 +287,42 @@ class BluyeAssistantController extends ChangeNotifier {
       return;
     }
 
-    // 3. Gemini 7-key conversational LLM with original personality & SQLite memory
+    if (low.startsWith('forget ') || low.startsWith('delete memory ')) {
+      final kw = prompt.replaceFirst(
+        RegExp(r'^(?:forget|delete\s+memory)\s+', caseSensitive: false),
+        '',
+      );
+      final removed = await _memory.deleteByKeyword(kw);
+      await _speakWithMemory(
+        removed
+            ? 'Cleared that memory for "$kw".'
+            : 'No matching memory found for "$kw".',
+      );
+      return;
+    }
+
+    // 3. Realtime search (Weather, News, Live lookups)
+    String? realtimeContext;
+    if (_realtime != null && RealtimeSearchService.requiresRealtime(prompt)) {
+      _reply = 'Checking live results...';
+      notifyListeners();
+      final rt = await _realtime.searchIfApplicable(
+        prompt,
+        latitude: _navigation.gps.latitude,
+        longitude: _navigation.gps.longitude,
+      );
+      if (rt.handled) {
+        if (rt.summaryContext.isNotEmpty) {
+          realtimeContext = rt.summaryContext;
+        } else if (rt.error != null) {
+          realtimeContext = 'Realtime search unavailable: ${rt.error}';
+        }
+      }
+    }
+
+    // 4. Gemini 7-key conversational LLM with original personality & SQLite memory
     final history = await _memory.recentTurns(limit: 10);
-    final memories = await _memory.recentMemories(limit: 8);
+    final memories = await _memory.recentMemories(limit: 10);
     final snap = _navigation.snapshot;
     final navContext = snap.active
         ? 'Active route to ${snap.destination}, remaining ${snap.remainingText}, '
@@ -292,6 +334,8 @@ class BluyeAssistantController extends ChangeNotifier {
       history: history,
       memories: memories,
       navigationContext: navContext,
+      realtimeContext: realtimeContext,
+      isGuest: isGuest,
     );
 
     if (gem.isSuccess) {

@@ -35,6 +35,9 @@ class NavigationIntentParser {
     'enter beast mode',
     'go beast',
     'beast on',
+    'turn on beast',
+    'beast mode',
+    'unleash',
   ];
 
   static const List<String> _beastOffCmds = [

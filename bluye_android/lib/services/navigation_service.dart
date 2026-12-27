@@ -55,6 +55,17 @@ class NavigationService extends ChangeNotifier {
   int _routeSeq = 0;
   DateTime? _lastRerouteAt;
   String? _lastAnnouncedStep;
+  double _smoothedSpeedKmh = 0.0;
+
+  double get smoothedSpeedKmh {
+    if (!_gps.connected || !_gps.hasCoordinate) return 0.0;
+    final ts = _gps.timestampMs;
+    if (ts != null) {
+      final ageMs = DateTime.now().millisecondsSinceEpoch - ts;
+      if (ageMs > 12000) return 0.0;
+    }
+    return _smoothedSpeedKmh;
+  }
 
   LocationFix get gps => _gps;
   NavigationSnapshot get snapshot => _snapshot;
@@ -362,6 +373,19 @@ class NavigationService extends ChangeNotifier {
 
   void _onLocationFix(LocationFix fix) {
     _gps = fix;
+    final rawMs = fix.speed;
+    if (rawMs != null && rawMs > 0) {
+      final rawKmh = rawMs * 3.6;
+      if (rawKmh < 1.5) {
+        _smoothedSpeedKmh = 0.0;
+      } else {
+        _smoothedSpeedKmh = _smoothedSpeedKmh == 0.0
+            ? rawKmh
+            : (_smoothedSpeedKmh * 0.65 + rawKmh * 0.35);
+      }
+    } else {
+      _smoothedSpeedKmh = 0.0;
+    }
     _recomputeSnapshot();
     _checkMonitorTransitions();
     notifyListeners();

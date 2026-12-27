@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:bluye_android/models/navigation_models.dart';
 import 'package:bluye_android/services/bluye_assistant_controller.dart';
 import 'package:bluye_android/services/credential_store.dart';
+import 'package:bluye_android/services/device_status_service.dart';
 import 'package:bluye_android/services/edge_tts_client.dart';
 import 'package:bluye_android/services/gemini_client.dart';
 import 'package:bluye_android/services/memory_store.dart';
@@ -10,6 +11,7 @@ import 'package:bluye_android/services/navigation_service.dart';
 import 'package:bluye_android/services/nominatim_geocoder.dart';
 import 'package:bluye_android/services/ors_client.dart';
 import 'package:bluye_android/services/personal_places_store.dart';
+import 'package:bluye_android/services/weather_service.dart';
 import 'package:bluye_android/ui/bluye_cockpit_screen.dart';
 import 'package:bluye_android/ui/bluye_theme.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -25,6 +27,8 @@ void main() {
     NavigationService nav,
     BluyeAssistantController assistant,
     CredentialStore creds,
+    GeminiClient gemini,
+    DeviceStatusService deviceStatus,
   }) buildHarness({required FakeLocationSource fakeGps}) {
     final client = MockClient((req) async {
       if (req.url.host.contains('nominatim') &&
@@ -99,10 +103,15 @@ void main() {
       placesStore: PersonalPlacesStore(inMemoryOnly: true),
       credentialStore: creds,
     );
+    final gemini = GeminiClient(credentialStore: creds, httpClient: client);
+    final deviceStatus = DeviceStatusService(
+      navigationService: nav,
+      weatherService: WeatherService(httpClient: client),
+    );
     final assistant = BluyeAssistantController(
       navigationService: nav,
       audioCapture: FakeAudioCaptureSource(),
-      geminiClient: GeminiClient(credentialStore: creds, httpClient: client),
+      geminiClient: gemini,
       ttsClient: EdgeTtsClient(
         enableAudioPlayback: false,
         skipNetworkSynthesis: true,
@@ -110,7 +119,13 @@ void main() {
       memoryStore: MemoryStore(inMemoryOnly: true),
       credentialStore: creds,
     );
-    return (nav: nav, assistant: assistant, creds: creds);
+    return (
+      nav: nav,
+      assistant: assistant,
+      creds: creds,
+      gemini: gemini,
+      deviceStatus: deviceStatus,
+    );
   }
 
   testWidgets('renders 20:9 Realme X7 landscape cockpit with avatar, speedometer, voice banner & larger controls',
@@ -131,6 +146,8 @@ void main() {
           service: h.nav,
           assistant: h.assistant,
           credentialStore: h.creds,
+          geminiClient: h.gemini,
+          deviceStatusService: h.deviceStatus,
           useNetworkTiles: false,
           enableAvatarMedia: false,
         ),
@@ -181,6 +198,8 @@ void main() {
           service: h.nav,
           assistant: h.assistant,
           credentialStore: h.creds,
+          geminiClient: h.gemini,
+          deviceStatusService: h.deviceStatus,
           useNetworkTiles: false,
           enableAvatarMedia: false,
         ),

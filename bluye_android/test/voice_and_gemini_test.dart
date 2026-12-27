@@ -6,6 +6,7 @@ import 'package:bluye_android/services/audio_capture_bridge.dart';
 import 'package:bluye_android/services/bluye_assistant_controller.dart';
 import 'package:bluye_android/services/credential_store.dart';
 import 'package:bluye_android/services/edge_tts_client.dart';
+import 'package:bluye_android/services/edge_tts_drm.dart';
 import 'package:bluye_android/services/gemini_client.dart';
 import 'package:bluye_android/services/memory_store.dart';
 import 'package:bluye_android/services/navigation_intent_parser.dart';
@@ -100,12 +101,27 @@ void main() {
     });
   });
 
-  group('EdgeTtsClient voice detection', () {
+  group('EdgeTtsClient voice detection & DRM v2', () {
+    test('generates exact Sec-MS-GEC v2 token matching edge-tts 7.4.2', () {
+      expect(
+        EdgeTtsDrm.generateSecMsGecV2(unixTimestampSeconds: 1700000000),
+        '2CD23A2CA0B2595A-F3C846C370E05F9CC83ACC5F995C5F5D87A4D0F14CE8936A0F902E64099E38A2',
+      );
+    });
+
     test('selects original Bluye voices by script', () {
       expect(EdgeTtsClient.detectVoice('Hey, where are we headed?'),
           EdgeTtsClient.voiceEn);
       expect(EdgeTtsClient.detectVoice('कहाँ जाना है?'), EdgeTtsClient.voiceHi);
       expect(EdgeTtsClient.detectVoice('ఎక్కడికి వెళ్దాం?'), EdgeTtsClient.voiceTe);
+    });
+
+    test('synthesizes live non-empty MP3 bytes from Microsoft Edge-TTS', () async {
+      final tts = EdgeTtsClient(enableAudioPlayback: false);
+      final mp3 = await tts.synthesizeMp3("Hey, I'm here.");
+      expect(mp3, isNotNull, reason: tts.lastError ?? 'No error');
+      expect(mp3!.length, greaterThan(1000));
+      tts.dispose();
     });
   });
 

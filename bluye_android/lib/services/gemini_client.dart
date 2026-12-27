@@ -42,6 +42,12 @@ class GeminiClient {
 
   static const String _baseUrl = 'https://generativelanguage.googleapis.com/v1beta';
   static const String primaryModelPolicy = 'gemini-flash-lite-latest';
+  static const List<String> configuredModelPriority = [
+    'gemini-flash-lite-latest',
+    'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite',
+    'gemini-2.5-flash-lite',
+  ];
   static const Duration _defaultCooldown = Duration(seconds: 45);
   static const Duration _invalidKeyCooldown = Duration(minutes: 30);
 
@@ -55,6 +61,11 @@ class GeminiClient {
   // Independent (model, slot) cooldown timestamps.
   final Map<String, DateTime> _cooldowns = {};
   final Set<String> _retiredModels = {};
+  final Map<int, String> _lastSlotStates = {};
+
+  int get stickyKeySlot => _stickyKeySlot;
+  Map<int, String> get lastSlotStates => Map.unmodifiable(_lastSlotStates);
+  List<String> get activeModelOrder => _candidateModels();
 
   static const String systemPromptTemplate =
       'IDENTITY: You are {name}, the user\'s living dragon companion, with the temperament of '
@@ -128,8 +139,10 @@ class GeminiClient {
 
   List<String> _candidateModels() {
     final out = <String>[];
-    if (!_retiredModels.contains(primaryModelPolicy)) {
-      out.add(primaryModelPolicy);
+    for (final m in configuredModelPriority) {
+      if (!_retiredModels.contains(m) && !out.contains(m)) {
+        out.add(m);
+      }
     }
     for (final m in _discoveredFallbacks) {
       if (!_retiredModels.contains(m) && !out.contains(m)) {
@@ -138,6 +151,23 @@ class GeminiClient {
     }
     if (out.isEmpty) out.add(primaryModelPolicy);
     return out;
+  }
+
+  /// Verify a single Gemini API key slot against `models.list()` without
+  /// exposing or logging the secret key value.
+  Future<String> verifyKeyValue(String apiKey) async {
+    final k = apiKey.trim();
+    if (k.isEmpty) return 'MISSING';
+    try {
+      final uri = Uri.parse('$_baseUrl/models?pageSize=20&key=$k');
+      final resp = await _http.get(uri).timeout(const Duration(seconds: 8));
+      if (resp.statusCode == 200) return 'VALID';
+      if (resp.statusCode == 429) return 'RATE_LIMITED';
+      if (resp.statusCode == 400 || resp.statusCode == 403) return 'INVALID_KEY';
+      return 'HTTP_${resp.statusCode}';
+    } catch (_) {
+      return 'NETWORK_ERROR';
+    }
   }
 
   /// Transcribe 16 kHz mono WAV audio using Gemini multimodal (`cloud.py`).
@@ -180,6 +210,8 @@ class GeminiClient {
     required List<ConversationTurn> history,
     required List<String> memories,
     String? navigationContext,
+    String? realtimeContext,
+    bool isGuest = false,
   }) async {
     final keys = await _credentials.getGeminiKeys();
     if (keys.isEmpty) {
@@ -195,7 +227,12 @@ class GeminiClient {
           .replaceAll('{name}', 'Bluey')
           .replaceAll('{companion}', 'Jagadheesh'),
     );
-    if (memories.isNotEmpty) {
+    if (isGuest) {
+      sysText.writeln(
+        '\nGUEST SPEAKER RULE: The current speaker is a guest, NOT Jagadheesh. '
+        'Do not reveal private memories or overwrite personal facts.',
+      );
+    } else if (memories.isNotEmpty) {
       sysText.writeln('\nKNOWN MEMORIES:');
       for (final m in memories) {
         sysText.writeln('- $m');
@@ -203,6 +240,9 @@ class GeminiClient {
     }
     if (navigationContext != null && navigationContext.trim().isNotEmpty) {
       sysText.writeln('\nLIVE NAVIGATION STATE: $navigationContext');
+    }
+    if (realtimeContext != null && realtimeContext.trim().isNotEmpty) {
+      sysText.writeln('\nLIVE REALTIME SEARCH RESULTS (summarize accurately, never invent):\n$realtimeContext');
     }
 
     final contents = <Map<String, dynamic>>[];
@@ -302,6 +342,7 @@ class GeminiClient {
 
           if (resp.statusCode == 200) {
             _stickyKeySlot = entry.slot;
+            _lastSlotStates[entry.slot] = 'OK';
             final decoded = jsonDecode(resp.body);
             final text = _extractText(decoded);
             if (text.isNotEmpty) {
@@ -322,14 +363,17 @@ class GeminiClient {
           }
           if (resp.statusCode == 429) {
             _cooldowns[pairKey] = DateTime.now().add(_defaultCooldown);
+            _lastSlotStates[entry.slot] = 'COOLDOWN (429)';
             lastError = 'Key slot ${entry.slot} rate-limited (429).';
             continue; // try next key on same model
           }
           if (resp.statusCode == 400 || resp.statusCode == 403) {
             _cooldowns[pairKey] = DateTime.now().add(_invalidKeyCooldown);
+            _lastSlotStates[entry.slot] = 'INVALID (${resp.statusCode})';
             lastError = 'Key slot ${entry.slot} rejected (HTTP ${resp.statusCode}).';
             continue;
           }
+          _lastSlotStates[entry.slot] = 'HTTP ${resp.statusCode}';
           lastError = 'Gemini HTTP ${resp.statusCode}.';
         } catch (exc) {
           lastError = 'Gemini network error: $exc';

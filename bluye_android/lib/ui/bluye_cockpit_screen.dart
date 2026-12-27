@@ -3,10 +3,13 @@ import 'package:material_ui/material_ui.dart';
 import '../models/navigation_models.dart';
 import '../services/bluye_assistant_controller.dart';
 import '../services/credential_store.dart';
+import '../services/device_status_service.dart';
+import '../services/gemini_client.dart';
 import '../services/navigation_service.dart';
 import 'bluye_avatar.dart';
 import 'bluye_dashboard_widgets.dart';
 import 'bluye_map_view.dart';
+import 'bluye_settings_screen.dart';
 import 'bluye_theme.dart';
 import 'navigation_hud.dart';
 
@@ -22,6 +25,8 @@ class BluyeCockpitScreen extends StatefulWidget {
     required this.service,
     required this.assistant,
     required this.credentialStore,
+    required this.geminiClient,
+    required this.deviceStatusService,
     this.useNetworkTiles = true,
     this.enableAvatarMedia = true,
   });
@@ -29,6 +34,8 @@ class BluyeCockpitScreen extends StatefulWidget {
   final NavigationService service;
   final BluyeAssistantController assistant;
   final CredentialStore credentialStore;
+  final GeminiClient geminiClient;
+  final DeviceStatusService deviceStatusService;
   final bool useNetworkTiles;
   final bool enableAvatarMedia;
 
@@ -170,183 +177,12 @@ class _BluyeCockpitScreenState extends State<BluyeCockpitScreen> {
   }
 
   Future<void> _openSettingsSheet() async {
-    final orsCtrl = TextEditingController();
-    final geminiCtrl = TextEditingController();
-    final bridgeCtrl = TextEditingController(
-      text: (await widget.credentialStore.getFastApiBridgeUrl()) ?? '',
-    );
-    final configuredSlots =
-        await widget.credentialStore.getConfiguredGeminiSlots();
-    var mapMatch = widget.service.mapMatchEnabled;
-
-    if (!mounted) return;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF071322),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) => Padding(
-          padding: EdgeInsets.only(
-            left: 20,
-            right: 20,
-            top: 20,
-            bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
-          ),
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text(
-                  'BLUYE SETTINGS · ANDROID KEYSTORE',
-                  style: TextStyle(
-                    color: BluyeTheme.primaryCyan,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1.4,
-                    fontSize: 14,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  widget.service.hasOrsKey
-                      ? 'ORS API key: Configured in Android Keystore'
-                      : 'ORS API key: Not configured',
-                  style: const TextStyle(
-                    color: BluyeTheme.textSecondary,
-                    fontSize: 13,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                TextField(
-                  key: const Key('ors_api_key_input'),
-                  controller: orsCtrl,
-                  obscureText: true,
-                  decoration: const InputDecoration(
-                    labelText: 'OpenRouteService API Key',
-                    hintText: 'Paste ORS key to save in Keystore',
-                  ),
-                ),
-                const SizedBox(height: 8),
-                ElevatedButton(
-                  key: const Key('save_ors_key_button'),
-                  onPressed: () async {
-                    final val = orsCtrl.text.trim();
-                    if (val.isEmpty) return;
-                    await widget.service.saveOrsApiKey(val);
-                    orsCtrl.clear();
-                    if (ctx.mounted) Navigator.of(ctx).pop();
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: BluyeTheme.primaryCyan,
-                    foregroundColor: const Color(0xFF04101C),
-                  ),
-                  child: const Text('Save ORS Key to Keystore'),
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  configuredSlots.isEmpty
-                      ? 'Gemini API Keys (1–7): None configured'
-                      : 'Gemini API Keys configured in Keystore: slots ${configuredSlots.join(', ')}',
-                  style: const TextStyle(
-                    color: BluyeTheme.textSecondary,
-                    fontSize: 13,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                TextField(
-                  key: const Key('gemini_keys_input'),
-                  controller: geminiCtrl,
-                  maxLines: 3,
-                  obscureText: false,
-                  decoration: const InputDecoration(
-                    labelText: 'Gemini API Keys (up to 7, one per line or comma-separated)',
-                    hintText: 'Paste 1..7 Gemini keys -> saved encrypted in Keystore',
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: ElevatedButton(
-                        key: const Key('save_gemini_keys_button'),
-                        onPressed: () async {
-                          final raw = geminiCtrl.text;
-                          final keys = raw
-                              .split(RegExp(r'[\r\n,]+'))
-                              .map((s) => s.trim())
-                              .where((s) => s.isNotEmpty)
-                              .take(CredentialStore.geminiSlotCount)
-                              .toList();
-                          if (keys.isEmpty) return;
-                          for (var i = 0; i < keys.length; i++) {
-                            await widget.credentialStore.setGeminiKey(
-                              i + 1,
-                              keys[i],
-                            );
-                          }
-                          geminiCtrl.clear();
-                          if (ctx.mounted) Navigator.of(ctx).pop();
-                        },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: BluyeTheme.primaryCyan,
-                          foregroundColor: const Color(0xFF04101C),
-                        ),
-                        child: const Text('Save Gemini Keys'),
-                      ),
-                    ),
-                    if (configuredSlots.isNotEmpty) ...[
-                      const SizedBox(width: 8),
-                      OutlinedButton(
-                        onPressed: () async {
-                          await widget.credentialStore.clearAllGeminiKeys();
-                          if (ctx.mounted) Navigator.of(ctx).pop();
-                        },
-                        child: const Text('Clear Keys'),
-                      ),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 14),
-                TextField(
-                  controller: bridgeCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Optional FastAPI Dev Bridge URL (USB Tethering)',
-                    hintText: 'e.g. http://192.168.42.100:8085',
-                  ),
-                ),
-                const SizedBox(height: 6),
-                OutlinedButton(
-                  onPressed: () async {
-                    await widget.credentialStore.setFastApiBridgeUrl(
-                      bridgeCtrl.text.trim(),
-                    );
-                    if (ctx.mounted) Navigator.of(ctx).pop();
-                  },
-                  child: const Text('Save FastAPI Bridge URL'),
-                ),
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text(
-                    'ORS Snap-to-Road Matching',
-                    style: TextStyle(color: BluyeTheme.textPrimary, fontSize: 14),
-                  ),
-                  subtitle: const Text(
-                    'MAP_MATCH_ENABLED (default off, max 50m snap)',
-                    style: TextStyle(color: BluyeTheme.textMuted, fontSize: 12),
-                  ),
-                  value: mapMatch,
-                  onChanged: (v) {
-                    setSheetState(() => mapMatch = v);
-                    widget.service.setMapMatchEnabled(v);
-                  },
-                ),
-              ],
-            ),
-          ),
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => BluyeSettingsScreen(
+          credentialStore: widget.credentialStore,
+          geminiClient: widget.geminiClient,
+          navigationService: widget.service,
         ),
       ),
     );
@@ -355,9 +191,14 @@ class _BluyeCockpitScreenState extends State<BluyeCockpitScreen> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([widget.service, widget.assistant]),
+      listenable: Listenable.merge([
+        widget.service,
+        widget.assistant,
+        widget.deviceStatusService,
+      ]),
       builder: (context, _) {
         final gps = widget.service.gps;
+        final dev = widget.deviceStatusService.snapshot;
         final snap = widget.service.snapshot;
         final clarify = widget.service.clarification;
         final showNav = snap.active ||
@@ -447,11 +288,11 @@ class _BluyeCockpitScreenState extends State<BluyeCockpitScreen> {
                                 left: 0,
                                 right: 0,
                                 child: BluyeStatusBar(
-                                  connected: true,
+                                  deviceStatus: dev,
+                                  gps: gps,
+                                  navActive: snap.active,
                                   assistantState: widget.assistant.state,
                                   mode: widget.assistant.mode,
-                                  gpsConnected:
-                                      gps.connected && gps.hasCoordinate,
                                   onOpenNav: () => setState(
                                     () => _navPanelOpen = !_navPanelOpen,
                                   ),
@@ -459,11 +300,15 @@ class _BluyeCockpitScreenState extends State<BluyeCockpitScreen> {
                                 ),
                               ),
 
-                              // Left speedometer
+                              // Left speedometer (real smoothed GPS speed)
                               Positioned(
                                 left: 26,
                                 top: 150,
-                                child: BluyeSpeedometer(speedKmh: snap.speedKmh),
+                                child: BluyeSpeedometer(
+                                  speedKmh: widget.service.smoothedSpeedKmh,
+                                  gpsAvailable:
+                                      gps.connected && gps.hasCoordinate,
+                                ),
                               ),
 
                               // Right integrated navigation overlay

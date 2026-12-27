@@ -3,25 +3,29 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../models/navigation_models.dart';
+import '../services/device_status_service.dart';
 import 'bluye_theme.dart';
 
-/// Top 44px status bar matching `dashboard/components/StatusBar.tsx` +
-/// `BackendStatus.tsx`.
+/// Large landscape top cockpit header showing real Android Bluetooth, Network,
+/// Battery %, Charging, Clock, GPS fix/accuracy, Weather, Nav status & Settings.
 class BluyeStatusBar extends StatefulWidget {
   const BluyeStatusBar({
     super.key,
-    required this.connected,
+    required this.deviceStatus,
+    required this.gps,
+    required this.navActive,
     required this.assistantState,
     required this.mode,
-    required this.gpsConnected,
     required this.onOpenNav,
     required this.onOpenSettings,
   });
 
-  final bool connected;
+  final DeviceStatusSnapshot deviceStatus;
+  final LocationFix gps;
+  final bool navActive;
   final String assistantState;
   final String mode;
-  final bool gpsConnected;
   final VoidCallback onOpenNav;
   final VoidCallback onOpenSettings;
 
@@ -59,211 +63,271 @@ class _BluyeStatusBarState extends State<BluyeStatusBar> {
 
   @override
   Widget build(BuildContext context) {
+    final dev = widget.deviceStatus;
+    final gps = widget.gps;
     final beast = widget.mode != 'normal';
-    final dotColor = widget.gpsConnected
-        ? BluyeTheme.success
-        : BluyeTheme.primaryCyan;
 
-    return SizedBox(
-      height: 46,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24),
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.bluetooth_rounded,
-                      color: BluyeTheme.primaryCyan,
-                      size: 17,
+    final gpsColor = !gps.permissionGranted
+        ? BluyeTheme.danger
+        : (!gps.locationEnabled || !gps.hasCoordinate || gps.isWeak)
+            ? BluyeTheme.offRouteAmber
+            : BluyeTheme.success;
+    final gpsText = !gps.permissionGranted
+        ? 'NO GPS PERM'
+        : !gps.locationEnabled
+            ? 'GPS OFF'
+            : !gps.hasCoordinate
+                ? 'GPS WAIT'
+                : 'GPS ±${gps.accuracy?.round() ?? 0}m';
+
+    final batteryText = dev.batteryPercent != null
+        ? '${dev.batteryPercent}%${dev.charging ? '⚡' : ''}'
+        : '--%';
+    final weatherText = dev.weather != null
+        ? '${dev.weather!.temperatureC.round()}°C'
+        : '--°C';
+
+    return Container(
+      height: 56,
+      padding: const EdgeInsets.symmetric(horizontal: 22),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.black.withValues(alpha: 0.72),
+            Colors.black.withValues(alpha: 0.0),
+          ],
+        ),
+      ),
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    dev.bluetoothEnabled
+                        ? Icons.bluetooth_connected_rounded
+                        : Icons.bluetooth_disabled_rounded,
+                    color: dev.bluetoothEnabled
+                        ? BluyeTheme.primaryCyan
+                        : BluyeTheme.textMuted,
+                    size: 19,
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    dev.bluetoothEnabled ? 'BT ON' : 'BT OFF',
+                    style: const TextStyle(
+                      color: Color(0xFFCFE4FF),
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
                     ),
-                    const SizedBox(width: 6),
-                    Text(
-                      widget.connected ? 'Connected' : 'Offline',
-                      style: const TextStyle(
-                        color: Color(0xFFCFE4FF),
-                        fontSize: 15,
-                        fontWeight: FontWeight.w500,
-                        letterSpacing: 0.5,
+                  ),
+                  const SizedBox(width: 14),
+                  Icon(
+                    dev.online
+                        ? (dev.networkType == 'WIFI'
+                            ? Icons.wifi_rounded
+                            : Icons.signal_cellular_alt_rounded)
+                        : Icons.signal_cellular_off_rounded,
+                    color:
+                        dev.online ? BluyeTheme.primaryCyan : BluyeTheme.danger,
+                    size: 19,
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    dev.networkType,
+                    style: TextStyle(
+                      color: dev.online
+                          ? const Color(0xFFCFE4FF)
+                          : BluyeTheme.danger,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Icon(
+                    dev.charging
+                        ? Icons.battery_charging_full_rounded
+                        : Icons.battery_std_rounded,
+                    color: (dev.batteryPercent ?? 100) <= 20
+                        ? BluyeTheme.danger
+                        : BluyeTheme.success,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 3),
+                  Text(
+                    batteryText,
+                    style: const TextStyle(
+                      color: Color(0xFFCFE4FF),
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+              Row(
+                children: [
+                  const Icon(
+                    Icons.wb_sunny_rounded,
+                    color: BluyeTheme.offRouteAmber,
+                    size: 18,
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    weatherText,
+                    style: const TextStyle(
+                      color: Color(0xFFCFE4FF),
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.55),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: gpsColor.withValues(alpha: 0.45),
                       ),
                     ),
-                    const SizedBox(width: 14),
-                    const Icon(
-                      Icons.signal_cellular_alt_rounded,
-                      color: BluyeTheme.primaryCyan,
-                      size: 16,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: gpsColor,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          gpsText,
+                          style: TextStyle(
+                            color: gpsColor,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Text(
+                          ' · ${widget.assistantState}${beast ? ' · BEAST' : ''}',
+                          style: const TextStyle(
+                            color: Color(0xFF8FB2D8),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 6),
-                    const Icon(
-                      Icons.smartphone_rounded,
-                      color: BluyeTheme.primaryCyan,
-                      size: 15,
-                    ),
-                  ],
-                ),
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.wb_sunny_rounded,
-                      color: BluyeTheme.offRouteAmber,
-                      size: 16,
-                    ),
-                    const SizedBox(width: 6),
-                    const Text(
-                      '28°C',
-                      style: TextStyle(
-                        color: Color(0xFFCFE4FF),
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    const Icon(
-                      Icons.cloud_rounded,
-                      color: Color(0xFF8FB2D8),
-                      size: 17,
-                    ),
-                    const SizedBox(width: 12),
-                    Container(
+                  ),
+                  const SizedBox(width: 10),
+                  InkWell(
+                    key: const Key('topbar_nav_button'),
+                    onTap: widget.onOpenNav,
+                    borderRadius: BorderRadius.circular(999),
+                    child: Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 4,
+                        horizontal: 12,
+                        vertical: 6,
                       ),
                       decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.55),
+                        color: widget.navActive
+                            ? BluyeTheme.primaryCyan.withValues(alpha: 0.25)
+                            : BluyeTheme.primaryCyan.withValues(alpha: 0.14),
                         borderRadius: BorderRadius.circular(999),
                         border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.14),
+                          color: BluyeTheme.primaryCyan.withValues(alpha: 0.55),
                         ),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Container(
-                            width: 7,
-                            height: 7,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: dotColor,
-                              boxShadow: [
-                                BoxShadow(
-                                  color: dotColor.withValues(alpha: 0.7),
-                                  blurRadius: 8,
-                                ),
-                              ],
-                            ),
+                          const Icon(
+                            Icons.map_rounded,
+                            color: BluyeTheme.primaryCyan,
+                            size: 16,
                           ),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 5),
                           Text(
-                            widget.gpsConnected ? 'GPS LIVE' : 'ANDROID',
-                            style: TextStyle(
-                              color: dotColor,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          Text(
-                            ' · ${widget.assistantState}${beast ? ' · ${widget.mode}' : ''}',
+                            widget.navActive ? 'NAV ACTIVE' : 'NAV',
                             style: const TextStyle(
-                              color: Color(0xFF8FB2D8),
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
+                              color: BluyeTheme.primaryCyan,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
                         ],
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    InkWell(
-                      key: const Key('topbar_nav_button'),
-                      onTap: widget.onOpenNav,
-                      borderRadius: BorderRadius.circular(999),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: BluyeTheme.primaryCyan.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(
-                            color: BluyeTheme.primaryCyan.withValues(alpha: 0.45),
-                          ),
-                        ),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.map_rounded,
-                              color: BluyeTheme.primaryCyan,
-                              size: 14,
-                            ),
-                            SizedBox(width: 4),
-                            Text(
-                              'NAV',
-                              style: TextStyle(
-                                color: BluyeTheme.primaryCyan,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
+                  ),
+                  const SizedBox(width: 8),
+                  InkWell(
+                    key: const Key('nav_settings_button'),
+                    onTap: widget.onOpenSettings,
+                    borderRadius: BorderRadius.circular(999),
+                    child: Container(
+                      padding: const EdgeInsets.all(7),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.45),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: BluyeTheme.primaryCyan.withValues(alpha: 0.35),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 6),
-                    InkWell(
-                      key: const Key('nav_settings_button'),
-                      onTap: widget.onOpenSettings,
-                      borderRadius: BorderRadius.circular(999),
-                      child: const Padding(
-                        padding: EdgeInsets.all(4),
-                        child: Icon(
-                          Icons.tune_rounded,
-                          color: BluyeTheme.textSecondary,
-                          size: 18,
-                        ),
+                      child: const Icon(
+                        Icons.tune_rounded,
+                        color: BluyeTheme.textPrimary,
+                        size: 20,
                       ),
                     ),
-                  ],
-                ),
-              ],
-            ),
-            Text(
-              _timeStr,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 17,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 3.0,
+                  ),
+                ],
               ),
+            ],
+          ),
+          Text(
+            _timeStr,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 19,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 3.0,
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 }
 
-/// Glowing 360x360 motorcycle speedometer matching `Speedometer.tsx`.
+/// Glowing 360x360 GPS speedometer matching `Speedometer.tsx`.
+/// Uses real GPS speed (`km/h`) and clearly distinguishes GPS fix vs unavailable
+/// telemetry (no invented RPM or gear values).
 class BluyeSpeedometer extends StatelessWidget {
   const BluyeSpeedometer({
     super.key,
     required this.speedKmh,
-    this.rpm,
+    this.gpsAvailable = true,
   });
 
   final double speedKmh;
-  final double? rpm;
+  final bool gpsAvailable;
 
   @override
   Widget build(BuildContext context) {
-    final effectiveRpm = rpm ?? (1200.0 + speedKmh * 65.0).clamp(0.0, 12000.0);
-    final speedDigits = speedKmh.round().clamp(0, 299).toString().padLeft(3, '0');
+    final effectiveArcValue = gpsAvailable
+        ? (speedKmh / 140.0 * 12000.0).clamp(0.0, 12000.0)
+        : 0.0;
+    final speedDigits = gpsAvailable
+        ? speedKmh.round().clamp(0, 299).toString().padLeft(3, '0')
+        : '---';
 
     return SizedBox(
       width: 360,
@@ -273,7 +337,7 @@ class BluyeSpeedometer extends StatelessWidget {
         children: [
           CustomPaint(
             size: const Size(360, 360),
-            painter: _SpeedometerPainter(rpm: effectiveRpm),
+            painter: _SpeedometerPainter(rpm: effectiveArcValue),
           ),
           Column(
             mainAxisSize: MainAxisSize.min,
@@ -306,7 +370,7 @@ class BluyeSpeedometer extends StatelessWidget {
               ),
               const SizedBox(height: 10),
               const Text(
-                'GEAR',
+                'TELEMETRY',
                 style: TextStyle(
                   color: Color(0xFF5E7DA3),
                   fontSize: 11,
@@ -315,18 +379,14 @@ class BluyeSpeedometer extends StatelessWidget {
                 ),
               ),
               Text(
-                speedKmh > 1 ? '${(speedKmh / 20).ceil().clamp(1, 6)}' : '0',
+                gpsAvailable ? 'GPS' : '--',
                 style: TextStyle(
-                  color: BluyeTheme.primaryCyan,
-                  fontSize: 34,
+                  color: gpsAvailable
+                      ? BluyeTheme.primaryCyan
+                      : BluyeTheme.offRouteAmber,
+                  fontSize: 28,
                   fontWeight: FontWeight.w700,
-                  height: 1.0,
-                  shadows: [
-                    Shadow(
-                      color: BluyeTheme.primaryCyan.withValues(alpha: 0.5),
-                      blurRadius: 14,
-                    ),
-                  ],
+                  height: 1.05,
                 ),
               ),
               const SizedBox(height: 4),

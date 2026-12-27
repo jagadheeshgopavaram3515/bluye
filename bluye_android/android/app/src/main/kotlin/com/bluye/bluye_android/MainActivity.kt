@@ -9,6 +9,7 @@ class MainActivity : FlutterActivity() {
     private var locationBridge: LocationBridge? = null
     private var credentialStore: CredentialStore? = null
     private var audioCaptureBridge: AudioCaptureBridge? = null
+    private var deviceStatusBridge: DeviceStatusBridge? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -27,6 +28,10 @@ class MainActivity : FlutterActivity() {
         audioCaptureBridge = audio
         MethodChannel(messenger, AudioCaptureBridge.METHOD_CHANNEL).setMethodCallHandler(audio)
         EventChannel(messenger, AudioCaptureBridge.EVENT_CHANNEL).setStreamHandler(audio)
+
+        val deviceStatus = DeviceStatusBridge(applicationContext)
+        deviceStatusBridge = deviceStatus
+        MethodChannel(messenger, DeviceStatusBridge.METHOD_CHANNEL).setMethodCallHandler(deviceStatus)
     }
 
     override fun onRequestPermissionsResult(
