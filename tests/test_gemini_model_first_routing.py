@@ -119,3 +119,13 @@ def test_dispatch_admission_interval_is_process_local_and_concurrent_safe():
         started = time.perf_counter()
         limiter.acquire()
         assert time.perf_counter() - started >= 0.015
+
+
+def test_dispatch_spacing_skipped_when_previous_call_finished():
+    with patch.object(gemini_keys.config, "GEMINI_MIN_DISPATCH_INTERVAL", 0.5):
+        limiter = gemini_keys.GeminiDispatchLimiter()
+        limiter.acquire()
+        limiter.release()
+        started = time.perf_counter()
+        limiter.acquire()
+        assert time.perf_counter() - started < 0.1

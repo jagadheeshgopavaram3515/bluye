@@ -57,6 +57,16 @@ GEMINI_KEY_COOLDOWN_S = float(_get("GEMINI_KEY_COOLDOWN_S", "60"))
 # Autonomous Gemini Model & Discovery configuration
 GEMINI_MODEL_POLICY = _get("GEMINI_MODEL_POLICY", "auto")
 GEMINI_PRIMARY_MODEL = _get("GEMINI_PRIMARY_MODEL", _get("GEMINI_MODEL", "gemini-flash-lite-latest"))
+# Realtime SEARCH/NO_SEARCH classifier runs before every ambiguous reply, so it
+# uses a fast non-thinking model. Set REALTIME_INTENT_THINKING_BUDGET="" for
+# models that reject thinking_budget=0 (e.g. gemini-3.5-flash-lite).
+REALTIME_INTENT_MODEL = _get("REALTIME_INTENT_MODEL", "gemini-3.1-flash-lite")
+REALTIME_INTENT_THINKING_BUDGET = _get("REALTIME_INTENT_THINKING_BUDGET", "0").strip()
+# Reasoning depth for the spoken reply on Gemini 3 models (minimal/low/medium/high;
+# empty = model default). "minimal" measured ~0.3 s faster median with a shorter tail.
+GEMINI_CHAT_THINKING_LEVEL = _get("GEMINI_CHAT_THINKING_LEVEL", "minimal").strip().lower()
+# Per-request timeout (ms) for reply generation; 0 disables.
+GEMINI_CHAT_TIMEOUT_MS = int(_get("GEMINI_CHAT_TIMEOUT_MS", "12000"))
 GEMINI_REGISTRY_CACHE_TTL_S = float(_get("GEMINI_REGISTRY_CACHE_TTL_S", "86400"))
 GEMINI_REGISTRY_FILE = _get("GEMINI_REGISTRY_FILE", "")
 
@@ -151,6 +161,8 @@ SEMANTIC_ENDPOINT_SILENCE_MS = int(_get("SEMANTIC_ENDPOINT_SILENCE_MS", "240"))
 HYBRID_STT = _get("HYBRID_STT", "false").lower() == "true"
 HYBRID_STT_MODEL = get_workload_model("HYBRID_STT_MODEL", "LOW_LATENCY_TEXT")
 HYBRID_STT_TIMEOUT_S = float(_get("HYBRID_STT_TIMEOUT_S", "45.0"))
+# Gemini 3 thinking level for cloud STT ("" = model default).
+HYBRID_STT_THINKING_LEVEL = _get("HYBRID_STT_THINKING_LEVEL", "minimal").strip().lower()
 
 # ---------------------------------------------------------------- TTS
 # Backend: "edge" (Edge-TTS, default) or "piper" (local, calm British BLUYE).

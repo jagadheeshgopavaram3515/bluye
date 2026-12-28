@@ -130,23 +130,32 @@ def error_details(exc: Exception) -> dict[str, Any]:
 
 
 class GeminiDispatchLimiter:
-    """Process-local admission control for all outbound generation attempts."""
+    """Process-local admission control for all outbound generation attempts.
+
+    Spacing applies only while another call is still in flight (a burst). A
+    sequential chain such as STT -> classifier -> reply dispatches immediately.
+    """
 
     def __init__(self):
         self._condition = threading.Condition()
         self._last_dispatch = 0.0
+        self._in_flight = 0
 
     def acquire(self) -> None:
         interval = max(0.0, float(config.GEMINI_MIN_DISPATCH_INTERVAL))
-        if interval <= 0:
-            return
         with self._condition:
-            while True:
+            while self._in_flight and interval > 0:
                 wait = interval - (time.monotonic() - self._last_dispatch)
                 if wait <= 0:
-                    self._last_dispatch = time.monotonic()
-                    return
+                    break
                 self._condition.wait(timeout=wait)
+            self._last_dispatch = time.monotonic()
+            self._in_flight += 1
+
+    def release(self) -> None:
+        with self._condition:
+            self._in_flight = max(0, self._in_flight - 1)
+            self._condition.notify_all()
 
 
 _DISPATCH_LIMITER = GeminiDispatchLimiter()
@@ -462,7 +471,10 @@ class GeminiModelsProxy:
                      model, slot, key[-4:], self._manager.project_id(key), attempt, method_name)
             try:
                 _DISPATCH_LIMITER.acquire()
-                result = method(*args, **kwargs)
+                try:
+                    result = method(*args, **kwargs)
+                finally:
+                    _DISPATCH_LIMITER.release()
                 log.info("[GeminiAttempt] model=%s key_slot=%s status=success latency_ms=%.1f method=%s",
                          model, slot, (time.perf_counter() - started) * 1000, method_name)
                 return result
@@ -529,10 +541,13 @@ class GeminiModelsProxy:
                      model, slot, key[-4:], self._manager.project_id(key), attempt)
             try:
                 _DISPATCH_LIMITER.acquire()
-                stream = getattr(client.models, "generate_content_stream")(*args, **kwargs)
-                for chunk in stream:
-                    yielded = True
-                    yield chunk
+                try:
+                    stream = getattr(client.models, "generate_content_stream")(*args, **kwargs)
+                    for chunk in stream:
+                        yielded = True
+                        yield chunk
+                finally:
+                    _DISPATCH_LIMITER.release()
                 return
             except Exception as exc:
                 last_err = exc

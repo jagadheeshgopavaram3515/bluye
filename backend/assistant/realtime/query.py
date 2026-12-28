@@ -120,7 +120,7 @@ def understand(text, now: datetime, country=""):
     timeframe = "today" if has(q, TODAY) else "yesterday" if has(q, r"\byesterday\b|నిన్న|कल") else next((t for t in ("this week", "this month", "this year", "tonight") if t in q.casefold()), "")
     if not timeframe and has(q, CURRENT):
         timeframe = "latest"
-    definitional = has(q, r"^(?:what is|what are|define|explain|meaning of|tell me a story|tell me a joke)\b") and not timeframe and not explicit
+    definitional = has(q, r"^(?:(?:can|could|would|will) you\s+|please\s+|tell me\s+)?(?:what is|what are|define|explain|why|meaning of|tell me a story|tell me a joke)\b") and not timeframe and not explicit
     topic, metric, kind = "general", "", "topic"
     if has(q, WEATHER):
         topic = "weather"

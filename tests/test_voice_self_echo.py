@@ -5,7 +5,20 @@ import unittest
 sys.path.insert(0, os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "backend"))
 
-from api.websocket import _is_self_echo_transcript  # noqa: E402
+from api.websocket import _decode_pcm, _is_self_echo_transcript  # noqa: E402
+
+
+class DecodePcmTests(unittest.TestCase):
+    def test_int16_and_float32_uploads_decode_to_same_audio(self):
+        import base64
+        import numpy as np
+
+        samples = np.array([0.0, 0.5, -0.5, 0.99, -1.0], dtype="<f4")
+        f32 = base64.b64encode(samples.tobytes()).decode()
+        i16 = base64.b64encode((samples * 32767).astype("<i2").tobytes()).decode()
+
+        self.assertTrue(np.allclose(_decode_pcm(f32, 16000), samples))
+        self.assertTrue(np.allclose(_decode_pcm(i16, 16000, "int16"), samples, atol=1e-3))
 
 
 class VoiceSelfEchoTests(unittest.TestCase):

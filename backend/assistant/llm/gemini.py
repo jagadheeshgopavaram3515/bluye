@@ -172,6 +172,19 @@ class GeminiClient:
             models = [m for m in models if m != "gemini-2.5-flash-lite"]
         return (models or [self.model])[:config.GEMINI_MAX_MODEL_FALLBACKS + 1]
 
+    @staticmethod
+    def _chat_kwargs(model: str) -> dict:
+        """Per-model reply config. thinking_level is a Gemini 3 parameter only."""
+        cfg: dict = {}
+        if config.GEMINI_CHAT_TIMEOUT_MS > 0:
+            # A stalled stream fails fast and falls through to the next model
+            # instead of running into the websocket's 30 s turn cap.
+            cfg["http_options"] = {"timeout": config.GEMINI_CHAT_TIMEOUT_MS}
+        level = config.GEMINI_CHAT_THINKING_LEVEL
+        if level and (model or "").startswith("gemini-3"):
+            cfg["thinking_config"] = {"thinking_level": level}
+        return {"config": cfg} if cfg else {}
+
     def _build_prompt(self, user_text: str, realtime_context: str = "") -> str:
         speaker_role = self._classify_speaker(user_text)
         system = SYSTEM_PROMPT.format(
@@ -341,7 +354,7 @@ class GeminiClient:
             yielded = False
             try:
                 stream = self._client.models.generate_content_stream(
-                    model=model, contents=prompt
+                    model=model, contents=prompt, **self._chat_kwargs(model)
                 )
                 for chunk in stream:
                     piece = getattr(chunk, "text", None)
@@ -475,7 +488,8 @@ class GeminiClient:
         content_delivered = False
         for model in self._model_priority():
             try:
-                stream = self._client.models.generate_content_stream(model=model, contents=prompt)
+                stream = self._client.models.generate_content_stream(model=model, contents=prompt,
+                                                                     **self._chat_kwargs(model))
                 pieces = []
                 for chunk in stream:
                     stream_started = True
@@ -529,7 +543,8 @@ class GeminiClient:
         try:
             prompt = self._build_prompt(user_text, realtime_context=outcome.context)
             log.info("[REALTIME_CONTEXT] request_id=%s evidence_results=%s context_chars=%s gemini_called=true", outcome.request_id, len(outcome.evidence), len(outcome.context))
-            response = self._client.models.generate_content_stream(model=self.model, contents=prompt)
+            response = self._client.models.generate_content_stream(model=self.model, contents=prompt,
+                                                                   **self._chat_kwargs(self.model))
             reply = "".join(getattr(chunk, "text", "") or "" for chunk in response).strip()
             if not reply:
                 status = "EVIDENCE_REPLY"

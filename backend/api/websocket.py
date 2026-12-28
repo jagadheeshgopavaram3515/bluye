@@ -15,6 +15,7 @@ is the existing stream). Beast mode is shared with /chat via api.runtime.
 Client -> server messages (JSON):
   {"type":"text","message":"hello"}
   {"type":"audio_pcm16","sample_rate":16000,"data":"<base64 float32 mono PCM>"}
+  {"type":"audio_pcm16","sample_rate":16000,"encoding":"int16","data":"<base64 int16 LE mono PCM>"}
 
 Server -> client messages (JSON), in order:
   {"type":"transcript","text":"..."}            # only for audio input
@@ -202,12 +203,15 @@ def _phone_command_reply(action: str, params: dict, result: dict) -> str:
     return _PHONE_ACKS.get(action, "Done.")
 
 
-def _decode_pcm(data_b64: str, sample_rate: int):
-    """base64 float32 mono PCM -> float32 ndarray at 16 kHz (resampled if needed)."""
+def _decode_pcm(data_b64: str, sample_rate: int, encoding: str = "float32"):
+    """base64 mono PCM (float32 default, or int16) -> float32 ndarray at 16 kHz."""
     import numpy as np
 
     raw = base64.b64decode(data_b64)
-    audio = np.frombuffer(raw, dtype="<f4").astype("float32")
+    if (encoding or "").lower() in ("int16", "pcm16", "s16le"):
+        audio = (np.frombuffer(raw, dtype="<i2").astype("float32") / 32768.0).astype("float32")
+    else:
+        audio = np.frombuffer(raw, dtype="<f4").astype("float32")
     target = 16000
     if sample_rate and sample_rate != target and audio.size:
         # Simple linear resample to the rate Bluye's STT expects.
@@ -390,7 +394,8 @@ async def ws_chat(websocket: WebSocket) -> None:
                 text = None
                 if stt is not None:
                     try:
-                        audio = _decode_pcm(msg.get("data", ""), int(msg.get("sample_rate", 16000)))
+                        audio = _decode_pcm(msg.get("data", ""), int(msg.get("sample_rate", 16000)),
+                                            str(msg.get("encoding", "float32")))
                         trace.log("VAD END", turn, bytes=audio.nbytes)  # READ-ONLY
                         trace.log("AUDIO RECEIVED", turn, bytes=audio.nbytes)
                         has_real_speech = (

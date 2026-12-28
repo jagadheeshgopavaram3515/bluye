@@ -130,6 +130,9 @@ class GeminiAudioSTT:
             if remaining_s <= 0.05:
                 break
             attempt_ms = max(2000, min(15000, int(remaining_s * 1000)))
+            gen_config: dict = {"http_options": {"timeout": attempt_ms, "retry_options": {"attempts": 1}}}
+            if config.HYBRID_STT_THINKING_LEVEL and model_id.startswith("gemini-3"):
+                gen_config["thinking_config"] = {"thinking_level": config.HYBRID_STT_THINKING_LEVEL}
             try:
                 resp = self._client.models.generate_content(
                     model=model_id,
@@ -137,7 +140,7 @@ class GeminiAudioSTT:
                         self._types.Part.from_bytes(data=wav, mime_type="audio/wav"),
                         prompt,
                     ],
-                    config={"http_options": {"timeout": attempt_ms, "retry_options": {"attempts": 1}}},
+                    config=gen_config,
                 )
                 text = (getattr(resp, "text", "") or "").strip()
                 return text or None

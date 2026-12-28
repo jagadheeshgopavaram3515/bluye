@@ -25,6 +25,21 @@ def test_unmatched_questions_use_gemini_decision():
     assert client.models.generate_content.call_count == 2
 
 
+def test_classifier_uses_fast_model_and_optional_thinking_budget():
+    client = Mock()
+    client.models.generate_content.return_value = SimpleNamespace(text="NO_SEARCH")
+    manager = RealTimeManager(client)
+    with patch("assistant.realtime.manager.config.REALTIME_INTENT_MODEL", "fast-model"), \
+         patch("assistant.realtime.manager.config.REALTIME_INTENT_THINKING_BUDGET", "0"):
+        manager.needs_realtime("Tell me about the newest showroom incentives")
+    kwargs = client.models.generate_content.call_args.kwargs
+    assert kwargs["model"] == "fast-model"
+    assert kwargs["config"]["thinking_config"] == {"thinking_budget": 0}
+    with patch("assistant.realtime.manager.config.REALTIME_INTENT_THINKING_BUDGET", ""):
+        manager.needs_realtime("Tell me about the newest showroom incentives")
+    assert "thinking_config" not in client.models.generate_content.call_args.kwargs["config"]
+
+
 def test_classifier_failure_stays_in_conversation():
     client = Mock()
     client.models.generate_content.side_effect = RuntimeError("provider unavailable")

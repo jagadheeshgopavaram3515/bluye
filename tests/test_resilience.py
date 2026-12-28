@@ -294,6 +294,40 @@ def test_cloud_stt_hung_call_does_not_deadlock_next_turn():
         gate.set()
 
 
+def test_cloud_stt_thinking_level_only_for_gemini_3():
+    from unittest.mock import patch
+    from types import SimpleNamespace
+    import numpy as np
+    from assistant import config
+    from assistant.stt.cloud import GeminiAudioSTT
+
+    seen = {}
+
+    class FakeModels:
+        def generate_content(self, model=None, contents=None, config=None):
+            seen[model] = config
+            return SimpleNamespace(text="hi")
+
+    class FakeRegistry:
+        def get_primary_model(self):
+            return None
+
+        def get_fallback_models(self):
+            return []
+
+    stt = GeminiAudioSTT.__new__(GeminiAudioSTT)
+    stt._types = SimpleNamespace(Part=SimpleNamespace(from_bytes=lambda data, mime_type: b"wav"))
+    stt._client = SimpleNamespace(models=FakeModels())
+    audio = np.zeros(1600, dtype=np.float32)
+    with patch.object(config, "HYBRID_STT_THINKING_LEVEL", "minimal"), \
+         patch("assistant.llm.gemini_registry.GEMINI_REGISTRY", FakeRegistry()):
+        for model in ("gemini-3.5-flash-lite", "gemini-2.5-flash"):
+            stt.model = model
+            assert stt._transcribe_blocking(audio) == "hi"
+    assert seen["gemini-3.5-flash-lite"]["thinking_config"] == {"thinking_level": "minimal"}
+    assert "thinking_config" not in seen["gemini-2.5-flash"]
+
+
 # ------------------------------------------------------------ script runner ---
 if __name__ == "__main__":
     import traceback

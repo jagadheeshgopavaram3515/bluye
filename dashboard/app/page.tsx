@@ -147,7 +147,7 @@ export default function Page() {
 
           {/* center bottom: voice banner */}
           <div className="absolute bottom-[110px] left-1/2 w-[560px] -translate-x-1/2">
-            <VoiceBanner reply={s.reply} />
+            <VoiceBanner reply={s.reply} userText={s.user_text} />
           </div>
 
           {/* center bottom: music panel (directly below the voice banner) —

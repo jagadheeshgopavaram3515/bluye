@@ -1,6 +1,6 @@
 import sys
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "backend"))
 
@@ -71,6 +71,17 @@ def test_stage2_uses_one_generation_request_and_keeps_reply_plain():
     assert result.interpretation.intent == "EXPLANATION"
     assert client._client.models.generate_content_stream.call_count == 1
     client._remember_current_speaker.assert_called_once_with("How does it work?", "Explain it simply.")
+
+
+def test_reply_thinking_level_only_sent_to_gemini_3_models():
+    with patch("assistant.llm.gemini.config.GEMINI_CHAT_THINKING_LEVEL", "minimal"), \
+         patch("assistant.llm.gemini.config.GEMINI_CHAT_TIMEOUT_MS", 12000):
+        assert GeminiClient._chat_kwargs("gemini-3.5-flash-lite") == {"config": {
+            "http_options": {"timeout": 12000}, "thinking_config": {"thinking_level": "minimal"}}}
+        assert GeminiClient._chat_kwargs("gemini-2.5-flash") == {"config": {"http_options": {"timeout": 12000}}}
+    with patch("assistant.llm.gemini.config.GEMINI_CHAT_THINKING_LEVEL", ""), \
+         patch("assistant.llm.gemini.config.GEMINI_CHAT_TIMEOUT_MS", 0):
+        assert GeminiClient._chat_kwargs("gemini-3.5-flash-lite") == {}
 
 
 def test_unknown_gemini_affect_uses_meaningful_local_affect():

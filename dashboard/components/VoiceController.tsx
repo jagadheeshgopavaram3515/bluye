@@ -72,7 +72,9 @@ export default function VoiceController({
   // ---- /ws/chat (drive the conversation) ----
   useEffect(() => {
     let stopped = false;
+    let reconnectTimer: number | undefined;
     function connect() {
+      if (stopped) return;
       const ws = new WebSocket(WS_URL);
       wsRef.current = ws;
       ws.onopen = () => {
@@ -123,7 +125,7 @@ export default function VoiceController({
           releaseTurn(activeTurn);
           audioRef.current?.pause();
         }
-        if (!stopped) setTimeout(connect, 1200);
+        if (!stopped) reconnectTimer = window.setTimeout(connect, 1200);
       };
       ws.onerror = () => {
         try {
@@ -138,6 +140,7 @@ export default function VoiceController({
     const ping = window.setInterval(() => wsSend({ type: "ping" }), 25000);
     return () => {
       stopped = true;
+      window.clearTimeout(reconnectTimer);
       window.clearInterval(ping);
       try {
         wsRef.current?.close();
@@ -417,8 +420,13 @@ export default function VoiceController({
   }
 
   // ---- mic capture + VAD (identical behavior to webtest.html hands-free) ----
-  function f32b64(f32: Float32Array): string {
-    const u8 = new Uint8Array(f32.buffer);
+  function i16b64(f32: Float32Array): string {
+    const i16 = new Int16Array(f32.length);
+    for (let i = 0; i < f32.length; i++) {
+      const v = Math.max(-1, Math.min(1, f32[i]));
+      i16[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
+    }
+    const u8 = new Uint8Array(i16.buffer);
     let s = "";
     const CH = 0x8000;
     for (let i = 0; i < u8.length; i += CH) {
@@ -488,11 +496,11 @@ export default function VoiceController({
         off += c.length;
       }
       // STAGE 3 (temp)
-      console.log(`[CLIENT] sending audio_pcm16 duration=${(b.length / rate).toFixed(2)}s bytes=${b.length * 4}`);
+      console.log(`[CLIENT] sending audio_pcm16 duration=${(b.length / rate).toFixed(2)}s bytes=${b.length * 2}`);
       const turnId = currentTurnRef.current;
       if (!turnId) return;
       wsSend({ type: "listening_end", turn_id: turnId });
-      if (!wsSend({ type: "audio_pcm16", turn_id: turnId, sample_rate: rate, data: f32b64(b) })) {
+      if (!wsSend({ type: "audio_pcm16", turn_id: turnId, sample_rate: rate, encoding: "int16", data: i16b64(b) })) {
         releaseTurn(turnId);
       }
       listeningSent = false;
@@ -612,7 +620,28 @@ export default function VoiceController({
       if (needTapRef.current || !micStarted.current) start();
     };
     window.addEventListener("pointerdown", onTap);
-    return () => window.removeEventListener("pointerdown", onTap);
+    return () => {
+      window.removeEventListener("pointerdown", onTap);
+      // Release the mic + audio graph so the browser's mic indicator turns off on unmount.
+      const { src, proc, mute, stream } = nodesRef.current;
+      if (proc) proc.onaudioprocess = null;
+      [src, proc, mute].forEach((n) => {
+        try {
+          n?.disconnect();
+        } catch {
+          /* noop */
+        }
+      });
+      stream?.getTracks().forEach((t) => t.stop());
+      ctxRef.current?.close().catch(() => {});
+      ctxRef.current = null;
+      nodesRef.current = {};
+      micStarted.current = false;
+      if (lastUrlRef.current) {
+        URL.revokeObjectURL(lastUrlRef.current);
+        lastUrlRef.current = null;
+      }
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
