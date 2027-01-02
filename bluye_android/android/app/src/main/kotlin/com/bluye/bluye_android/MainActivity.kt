@@ -10,6 +10,7 @@ class MainActivity : FlutterActivity() {
     private var credentialStore: CredentialStore? = null
     private var audioCaptureBridge: AudioCaptureBridge? = null
     private var deviceStatusBridge: DeviceStatusBridge? = null
+    private var ttsStreamBridge: TtsStreamBridge? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -32,6 +33,11 @@ class MainActivity : FlutterActivity() {
         val deviceStatus = DeviceStatusBridge(applicationContext)
         deviceStatusBridge = deviceStatus
         MethodChannel(messenger, DeviceStatusBridge.METHOD_CHANNEL).setMethodCallHandler(deviceStatus)
+
+        val ttsStream = TtsStreamBridge(applicationContext)
+        ttsStreamBridge = ttsStream
+        MethodChannel(messenger, TtsStreamBridge.METHOD_CHANNEL).setMethodCallHandler(ttsStream)
+        EventChannel(messenger, TtsStreamBridge.EVENT_CHANNEL).setStreamHandler(ttsStream)
     }
 
     override fun onRequestPermissionsResult(
@@ -58,6 +64,8 @@ class MainActivity : FlutterActivity() {
         locationBridge = null
         audioCaptureBridge?.dispose()
         audioCaptureBridge = null
+        ttsStreamBridge?.dispose()
+        ttsStreamBridge = null
         credentialStore = null
         super.onDestroy()
     }
